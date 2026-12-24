@@ -13,7 +13,7 @@ paths and `%ENV%` references also work. A `config.local.json` next to it
 | `tmpDir` | empty (`%TEMP%`) | Where the WAV, level, phase, log and last-transcript files live |
 | `promptFile` | `prompts/stt-system-prompt.md` | Normalizer prompt. `prompts/stt-system-prompt-v2.md` is there for A/B tests, and `last.json` records which one ran |
 | `keepLastJson` | `true` | Keep `%TEMP%\sober-stt.last.json` (raw and pasted text) for debugging. `false` writes nothing |
-| `preserveClipboard` | `true` | Restore the clipboard text about 400 ms after pasting |
+| `preserveClipboard` | `true` | Restore the clipboard, all formats, about 400 ms after pasting; skipped if something else replaced the clipboard first |
 
 ## Overlay and gesture constants
 

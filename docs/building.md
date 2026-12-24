@@ -23,8 +23,8 @@ folder.
 | `https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q8_0.bin` | `models/` |
 | `https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/main/s1-mini-q4_k_m.gguf` | `models/` |
 | `https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf` | `models/` |
-| llama.cpp `b11429` `llama-b11429-bin-win-cuda-12.4-x64.zip` (extract) | `bin/llama/` |
-| llama.cpp `b11429` `cudart-llama-bin-win-cuda-12.4-x64.zip` (extract) | `bin/llama/` |
+| llama.cpp `b13679` `llama-b13679-bin-win-cuda-12.4-x64.zip` (extract) | `bin/llama/` |
+| llama.cpp `b13679` `cudart-llama-bin-win-cuda-12.4-x64.zip` (extract) | `bin/llama/` |
 | whisper.cpp `b5454` `whisper-bin-win-cuda-12.4.0-x64.zip` (extract) | `bin/whisper/` |
 
 All three are CUDA builds. On an AMD card there is nothing to download here
@@ -37,7 +37,7 @@ Prerequisites: AutoHotkey v2 for Ahk2Exe, and Inno Setup 6
 
 ```powershell
 pwsh tools/build-portable.ps1   # dist/SOBER-STT: exe + portable Node + app files
-pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.0.5.exe
+pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.0.6.exe
 ```
 
 `build-portable.ps1` locates AutoHotkey on its own. Set `AHK_DIR` to a folder

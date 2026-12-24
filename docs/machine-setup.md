@@ -14,7 +14,7 @@ that lives in `%TEMP%\sober-stt.token`.
 | AutoHotkey | v2 (`AutoHotkey64.exe`) | Runs `voice-tray.ahk` |
 | Mic | Fifine Hub as the Windows default input | Native winmm through `rec-host.ps1`, because `sox -d` is broken on Win11 |
 | Transcriber | `bin\whisper\parakeet-cli.exe` (whisper.cpp CUDA build) plus `ggml-parakeet-tdt-0.6b-v3-q8_0.bin` (669 MB) | About 950 ms per dictation |
-| LLM servers | `bin\llama\llama-server.exe` plus `s1-mini` (484 MB, EN) and `Qwen3-4B` (2.5 GB, PT/FR) | Spawned on demand. Vendored from [opencode-voice](https://github.com/gabriel-macherini/opencode-voice) |
+| LLM servers | `bin\llama\llama-server.exe` (`b13679`, CUDA 12.4) plus `s1-mini` (484 MB, EN) and `Qwen3-4B` (2.5 GB, PT/FR) | Spawned on demand. Vendored from [opencode-voice](https://github.com/gabriel-macherini/opencode-voice) |
 | Pipeline code | `lib/`, vendored from opencode-voice, paths from `config.json` | STT and normalization logic live here |
 
 ## Audio input
@@ -63,6 +63,24 @@ Numbers from the machine above; yours will differ.
 | Transcribe | ~950 ms | ~950 ms |
 | Qwen normalize | ~1550 ms | ~95 ms |
 | s1 normalize | ~900 ms | ~65 ms |
+| Paste (tray app, AHK native) | ~240 ms | ~240 ms |
+
+The paste number is from the E2E test with the compiled `SOBER-STT.exe`: result
+ready in the runner to text landed in the target window, including up to
+150 ms of `/result` polling. The old runner-side PowerShell/clip.exe chain took
+about 1.4 s per dictation.
+
+### llama.cpp b13679 on the RTX 3070
+
+Isolated `llama-server.exe` runs measured with `nvidia-smi` (idle desktop
+baseline 1241 MiB):
+
+| Model | Load | Response (short prompt) | VRAM delta |
+|---|---|---|---|
+| `s1-mini-q4_k_m.gguf` | 1.21 s | 0.07 s | +782 MiB (2023 MiB used) |
+| `Qwen3-4B-Q4_K_M.gguf` | 1.26 s | 0.17 s | +2884 MiB (4125 MiB used) |
+
+After killing the server, VRAM returns to 1241 MiB.
 
 ## Deliberately NOT touched
 

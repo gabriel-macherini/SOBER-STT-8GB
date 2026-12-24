@@ -2,15 +2,15 @@
 #SingleInstance Force
 Persistent
 
-APPVER := "1.0.5"
+APPVER := "1.0.6"
 
 ; Version resource for the compiled exe. Keep these in step with APPVER: version.txt
 ; is the source of truth and npm run check fails on drift. Without them Ahk2Exe
 ; stamps the AutoHotkey base version, so Windows file properties reported 2.0.30.
 ;@Ahk2Exe-SetProductName SOBER-STT
 ;@Ahk2Exe-SetDescription SOBER-STT (local dictation)
-;@Ahk2Exe-SetFileVersion 1.0.5
-;@Ahk2Exe-SetProductVersion 1.0.5
+;@Ahk2Exe-SetFileVersion 1.0.6
+;@Ahk2Exe-SetProductVersion 1.0.6
 ;@Ahk2Exe-SetCopyright (c) 2026 Gabriel Macherini
 
 ; ============================================================================
@@ -51,6 +51,15 @@ try {
 } catch {
 }
 ; Prefer the bundled portable Node (installer layout); fall back to PATH.
+PRESERVE_CLIPBOARD := true
+for cfgPath in [A_ScriptDir "\config.json", A_ScriptDir "\config.local.json"] {
+    try {
+        cfgTxt := FileRead(cfgPath)
+        if (RegExMatch(cfgTxt, '"preserveClipboard"\s*:\s*(true|false)', &m))
+            PRESERVE_CLIPBOARD := (m[1] = "true")
+    } catch {
+    }
+}
 NODE := "node"
 if FileExist(A_ScriptDir "\node\node.exe")
     NODE := A_ScriptDir "\node\node.exe"
@@ -173,6 +182,9 @@ global OVL_COLOR := ""
 global OVL_TICK := 0
 global POLL_SEQ := 0
 global POLL_N := 0
+global POLL_HWND := 0
+global CLIP_SAVED := ""
+global CLIP_TEXT := ""
 ; Gesture debug log in %TEMP%\sober-tray.log. Off by default.
 global VOICE_DEBUG := false
 
@@ -397,16 +409,16 @@ DoCancel() {
 DoPipeline() {
     ; /stop returns at once ({started, seq}); the overlay keeps
     ; repainting while phases change, and PollResult closes at the end.
-    ; The focused window's PID goes along so the runner can put it back
-    ; on top before pasting (U2).
-    global POLL_SEQ, POLL_N, POLL_PID, POLL_EMPTY
+    ; Capture the focused window now: the user may switch away mid-pipeline,
+    ; and the tray app itself pastes the returned text (no PowerShell spawn).
+    global POLL_SEQ, POLL_N, POLL_HWND, POLL_EMPTY
     Dbg("DoPipeline")
     try {
-        POLL_PID := WinGetPID("A")
+        POLL_HWND := WinGetID("A")
     } catch {
-        POLL_PID := 0
+        POLL_HWND := 0
     }
-    resp := HttpPost("/stop", 10000, '{"pid":' . POLL_PID . '}')
+    resp := HttpPost("/stop", 10000)
     m := ""
     if (RegExMatch(resp, '"seq"\s*:\s*(\d+)', &m)) {
         POLL_SEQ := Integer(m[1])
@@ -420,7 +432,7 @@ DoPipeline() {
 }
 
 PollResult(*) {
-    global POLL_SEQ, POLL_N, POLL_EMPTY
+    global POLL_SEQ, POLL_N, POLL_EMPTY, POLL_HWND
     POLL_N += 1
     r := HttpGet("/result?seq=" . POLL_SEQ, 3000)
     if (r = "") {
@@ -437,12 +449,19 @@ PollResult(*) {
     }
     if (InStr(r, '"done":true')) {
         SetTimer(PollResult, 0)
-        SetState("idle")
         if (InStr(r, '"ok":false')) {
+            SetState("idle")
             ; U4: failures were silent since toasts were removed. One
             ; balloon on error only; success stays quiet.
             try TrayTip(T("msg.fail"), "SOBER-STT", "Icon!")
+            return
         }
+        text := ""
+        if (RegExMatch(r, '"text"\s*:\s*"((?:[^"\\]|\\.)*)"', &m))
+            text := JsonUnescape(m[1])
+        SetState("idle")
+        if (text != "")
+            PasteText(text, POLL_HWND)
         return
     }
     if (POLL_N > 1200) {
@@ -456,6 +475,80 @@ PollResult(*) {
         SetTimer(PollResult, 0)
         SetState("idle")
     }
+}
+
+; JSON string body -> plain text. Mirrors JSON.stringify escapes for the
+; fields the runner sends (backslash, quote, newline, CR, tab).
+JsonUnescape(s) {
+    s := StrReplace(s, "\\", "\x00")
+    s := StrReplace(s, '\"', '"')
+    s := StrReplace(s, "\n", "`n")
+    s := StrReplace(s, "\r", "`r")
+    s := StrReplace(s, "\t", "`t")
+    return StrReplace(s, "\x00", "\")
+}
+
+; Put the window that was focused at /stop back on top before Ctrl+V (U2).
+RestoreTarget(hwnd) {
+    if (!hwnd)
+        return
+    try {
+        if (WinExist("ahk_id " hwnd)) {
+            WinActivate("ahk_id " hwnd)
+            WinWaitActive("ahk_id " hwnd, , 0.4)
+        }
+    } catch {
+    }
+}
+
+; Ctrl+V via keybd_event: WSH SendKeys once dropped Ctrl on some sessions.
+SendCtrlV() {
+    DllCall("user32\keybd_event", "UChar", 0x11, "UChar", 0, "UInt", 0, "UPtr", 0)
+    DllCall("user32\keybd_event", "UChar", 0x56, "UChar", 0, "UInt", 0, "UPtr", 0)
+    Sleep 25
+    DllCall("user32\keybd_event", "UChar", 0x56, "UChar", 0, "UInt", 2, "UPtr", 0)
+    Sleep 25
+    DllCall("user32\keybd_event", "UChar", 0x11, "UChar", 0, "UInt", 2, "UPtr", 0)
+}
+
+RestoreClipboard(*) {
+    global CLIP_SAVED, CLIP_TEXT
+    if !IsObject(CLIP_SAVED)
+        return
+    saved := CLIP_SAVED
+    sent := CLIP_TEXT
+    CLIP_SAVED := ""
+    CLIP_TEXT := ""
+    try {
+        ; Don't clobber something the user copied during the 400 ms window.
+        if (A_Clipboard = sent)
+            A_Clipboard := saved
+    } catch {
+    }
+}
+
+; Paste text into hwnd using AHK's native clipboard (all formats restored),
+; replacing the runner's three PowerShell/clip spawns (~1.4 s).
+PasteText(text, hwnd) {
+    global PRESERVE_CLIPBOARD, CLIP_SAVED, CLIP_TEXT
+    saved := ""
+    if (PRESERVE_CLIPBOARD) {
+        try saved := ClipboardAll()
+    }
+    try {
+        A_Clipboard := text
+        ClipWait(0.2)
+    } catch {
+        return false
+    }
+    RestoreTarget(hwnd)
+    SendCtrlV()
+    if (IsObject(saved)) {
+        CLIP_SAVED := saved
+        CLIP_TEXT := text
+        SetTimer(RestoreClipboard, -400)
+    }
+    return true
 }
 
 ; ---- Lifecycle -------------------------------------------------------------
@@ -691,13 +784,7 @@ CopyLastTranscript(*) {
         return
     }
     if (RegExMatch(r, '"text"\s*:\s*"((?:[^"\\]|\\.)*)"', &m)) {
-        t := m[1]
-        t := StrReplace(t, "\\", "\x00")
-        t := StrReplace(t, '\"', '"')
-        t := StrReplace(t, "\n", "`n")
-        t := StrReplace(t, "\r", "`r")
-        t := StrReplace(t, "\t", "`t")
-        t := StrReplace(t, "\x00", "\")
+        t := JsonUnescape(m[1])
         try {
             A_Clipboard := t
             TrayTip(T("msg.copied"), "SOBER-STT")

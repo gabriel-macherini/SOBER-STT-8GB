@@ -1,5 +1,17 @@
 # Changelog — SOBER-STT
 
+## [1.0.6] - 2026-12-23
+
+([compare with 1.0.5](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.0.5...v1.0.6))
+
+### Fixed
+- Accented characters arrived double-encoded when the tray app pasted text returned by `/result` (`Ã§` instead of `ç`). The tray's `WinHttpRequest` decoded the JSON response as Latin-1 because the runner sent no charset; JSON responses now use `Content-Type: application/json; charset=utf-8`.
+
+### Changed
+- Paste moved from the runner's PowerShell/clip.exe chain into the tray app. `PasteText()` now uses AutoHotkey's native clipboard, saving and restoring all clipboard formats with `ClipboardAll()`, and sends Ctrl+V via `keybd_event`. The runner returns the text in `/result`; the tray app focuses the window captured at `/stop` and pastes it. Removes three process spawns and about 1.4 s per dictation.
+- `/stop` no longer takes a `pid` body, and the runner log line drops `pasted=` because pasting belongs to the tray now.
+- Bundled llama.cpp updated from `b11429` to `b13679` (CUDA 12.4), adding Qwen3-ASR support. The existing `s1-mini` and `Qwen3-4B` models were verified on the new build.
+
 ## [1.0.5] - 2026-10-17
 
 ([compare with 1.0.4](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.0.4...v1.0.5))

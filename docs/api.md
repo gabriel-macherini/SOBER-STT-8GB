@@ -9,8 +9,8 @@ your own front end: a Stream Deck, a hotkey script, a different overlay.
 | Endpoint | What |
 |---|---|
 | `POST /start` | Start recording |
-| `POST /stop {"pid":1234}` | Stop, transcribe, normalize, paste. Returns `{seq}` at once, and focuses the `pid` window first |
-| `GET /result?seq=N` | Poll the pipeline result |
+| `POST /stop` | Stop, transcribe and normalize. Returns `{seq}` at once. The caller polls `/result` and pastes the returned `text` (the tray app does it in AutoHotkey) |
+| `GET /result?seq=N` | Poll the pipeline result: `{done, ok, text, error}` |
 | `GET /last` | Last transcript (`raw`, `text`, `error`, `prompt`) |
 | `POST /cancel` | Cancel the recording |
 | `POST /kill` | Kill the LLM servers and free VRAM |

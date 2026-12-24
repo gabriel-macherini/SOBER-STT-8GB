@@ -4,9 +4,9 @@
 // tiny local HTTP API, so the AHK tray app can drive it from any focused window.
 //
 //   POST /start            start recording
-//   POST /stop             stop + transcribe + normalize + paste (async: returns
+//   POST /stop             stop + transcribe + normalize (async: returns
 //                          {started, seq} immediately; poll /result?seq=N)
-//   GET  /result?seq=N     pipeline result for a /stop ({done, ok, error, pasted})
+//   GET  /result?seq=N     pipeline result for a /stop ({done, ok, error, text})
 //   GET  /last             last pipeline I/O ({raw, text, error, prompt})
 //   POST /cancel           cancel the current recording
 //   POST /kill             kill local LLM servers (free VRAM/RAM)
@@ -399,76 +399,23 @@ function startWarmLoop() {
   }
 }
 
-function pasteText(text, pid) {
-  if (process.platform !== "win32") return false;
-  // U3: don't eat the user's clipboard. Save text content, restore ~400 ms
-  // after pasting (best effort; non-text clipboard content can't be saved
-  // via clip). Disable with "preserveClipboard": false.
-  let prev = null;
-  if (CONFIG.preserveClipboard !== false) {
-    try {
-      prev = execFileSync(psBin(), ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"], {
-        timeout: 5000,
-      }).toString();
-    } catch {
-      prev = null;
-    }
-  }
-  try {
-    execFileSync("clip", { input: text });
-  } catch {
-    return false;
-  }
-  try {
-    // U2: the user may have switched windows mid-pipeline; put the window
-    // that was focused at /stop back on top before Ctrl+V (best effort).
-    const focus = Number(pid) > 0 ? `$null = (New-Object -ComObject WScript.Shell).AppActivate(${Number(pid)}); Start-Sleep -Milliseconds 150; ` : "";
-    // Ctrl+V by hand: WSH's SendKeys('^v') loses the Ctrl modifier on some
-    // machines and the target receives a literal "v", so inject the four events
-    // with keybd_event (VK_CONTROL 0x11, VK_V 0x56, KEYEVENTF_KEYUP 2) spaced by
-    // 60 ms. Add-Type is slow, so it runs after the window is back on top.
-    const ctrlV =
-      `Add-Type -Namespace SttKeys -Name Vk -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, System.UIntPtr dwExtraInfo);'; ` +
-      `[SttKeys.Vk]::keybd_event(0x11,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60; ` +
-      `[SttKeys.Vk]::keybd_event(0x56,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60; ` +
-      `[SttKeys.Vk]::keybd_event(0x56,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60; ` +
-      `[SttKeys.Vk]::keybd_event(0x11,0,2,[UIntPtr]::Zero)`;
-    execFileSync(
-      psBin(),
-      ["-NoProfile", "-NonInteractive", "-Command", `${focus}${ctrlV}`],
-      { timeout: 8000 },
-    );
-  } catch {
-    return false;
-  }
-  if (prev !== null) {
-    const t = setTimeout(() => {
-      try {
-        execFileSync(psBin(), ["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -Value $input"], {
-          input: prev,
-          timeout: 5000,
-        });
-      } catch {}
-    }, 400);
-    t.unref?.();
-  }
-  return true;
-}
+// The tray app pastes the returned text itself (AutoHotkey clipboard and
+// keybd_event): no pwsh/clip spawns per dictation.
 
 // ---- Pipeline --------------------------------------------------------------
 // Runs in the background: /stop returns {started, seq} immediately so the AHK
 // overlay keeps repainting while the phases change. (A blocking /stop froze the
 // AHK thread inside the HTTP call, so transcribing/normalizing never painted.)
-async function runPipeline(seq, pid) {
+async function runPipeline(seq) {
   processing = true;
   const done = (payload) => {
     RESULTS.set(seq, { seq, done: true, ...payload });
     if (RESULTS.size > 5) RESULTS.delete(RESULTS.keys().next().value);
     // One line per dictation in %TEMP%/sober-stt.log: the cause of a failure
-    // (no-speech, STT error, paste failure) is what bug reports need.
+    // (no-speech, STT error) is what bug reports need.
     logger.log(
       "PIPE",
-      `seq=${seq} ok=${payload.ok} error=${payload.error || "-"} pasted=${payload.pasted ?? "-"} chars=${(payload.text || "").length}`,
+      `seq=${seq} ok=${payload.ok} error=${payload.error || "-"} chars=${(payload.text || "").length}`,
       "info",
     );
     processing = false;
@@ -499,7 +446,7 @@ async function runPipeline(seq, pid) {
     const normalized = await stt.normalizeHybrid(complete, result.text, "", STT_TEXT, logger);
     const text = normalized?.text || result.text;
     writeLast({ raw: result.text, text, error: normalized?.error || null, prompt: PROMPT_SOURCE });
-    done({ ok: true, text, pasted: pasteText(text, pid) });
+    done({ ok: true, text });
   } catch (e) {
     done({ ok: false, error: e.message });
   }
@@ -534,7 +481,7 @@ function readBody(req, limit = 100 * 1024) {
 }
 
 function send(res, code, payload) {
-  res.writeHead(code, { "Content-Type": "application/json" });
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(payload));
 }
 
@@ -601,12 +548,10 @@ const server = http.createServer(async (req, res) => {
     if (method === "POST" && reqPath === "/stop") {
       if (processing) return send(res, 200, { ok: false, error: "busy" });
       if (!recording) return send(res, 200, { ok: false, error: "not-recording" });
-      const stopBody = await readBody(req);
-      if (stopBody.__tooBig) return send(res, 413, { ok: false, error: "body-too-big" });
       pipelineSeq += 1;
       const seq = pipelineSeq;
       RESULTS.set(seq, { seq, done: false });
-      void runPipeline(seq, Number(stopBody.pid) || 0);
+      void runPipeline(seq);
       return send(res, 200, { ok: true, started: true, seq });
     }
     if (method === "GET" && reqPath === "/result") {

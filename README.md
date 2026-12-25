@@ -35,6 +35,12 @@ Four constraints shape everything here.
 
 Portuguese VRAM is roughly unchanged, English is heavier because one multilingual model now serves both, and idle VRAM is still 0. Disk use is about 2.3 GB smaller. Full methodology in the [1.2.0 release notes](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/tag/v1.2.0).
 
+## Trade-offs and next step
+
+- No list formatting for now. Up to 1.0.6 the Qwen3-4B normalizer turned spoken list cues (`list:`, `lista:`) into bullet lists. The raw Qwen3-ASR path pasted since 1.0.7 does not, and the deterministic formatter only rewrites numbers. Accepted: Qwen3's local transcription is far superior, so losing list building for now is worth it.
+- English uses more VRAM, and that is worth it too. 1.0.6 ran a smaller English-only model (~1.5-1.7 GB peak); 1.2.0 runs the multilingual Qwen3-ASR for both languages (~3.7 GB peak). The quality and speed gain of Qwen3 is worth the extra VRAM.
+- Next step: streaming. Today the transcript is pasted once when you release the key. The next development turns dictation into a stream so text appears while you speak and, later, if feasible, the stream self-edits and applies corrections as it goes.
+
 NVIDIA only, for now. The ASR server and CUDA binaries ship as CUDA builds, and that is where the 8 GB target comes from. On AMD it is not plug and play: llama.cpp publishes Windows Vulkan builds, so that would need a manual build or a config change.
 
 ## Install

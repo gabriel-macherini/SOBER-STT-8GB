@@ -1,5 +1,11 @@
 # Changelog — SOBER-STT
 
+## [Unreleased]
+
+### Planned
+- Streaming dictation: show the text appearing while you speak instead of pasting it once on release.
+- Self-editing stream: later, if feasible, have the stream correct itself as it goes.
+
 ## [1.2.0] - 2026-12-25
 
 ([compare with 1.1.0](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.1.0...v1.2.0))
@@ -30,7 +36,8 @@ Two releases ago the app ran three models (Parakeet TDT v3, s1-mini, Qwen3-4B) a
 | 7-clip PT benchmark, average WER | 21.1% | 18.5% |
 
 - **Lighter on disk.** About 1.8 GB less to download and 2.3 GB less installed, with one model instead of three.
-- **Same VRAM for Portuguese, heavier for English.** Portuguese peaked around the same ~3.7 GB before and after. English is the heavier case now: 1.0.6 used the smaller s1-mini normalizer there (~1.5-1.7 GB peak), while 1.2.0 runs the same multilingual Qwen3-ASR for both languages (~3.7 GB peak). Idle VRAM stays at zero either way.
+- **Same VRAM for Portuguese, heavier for English.** Portuguese peaked around the same ~3.7 GB before and after. English is the heavier case now: 1.0.6 used the smaller s1-mini normalizer there (~1.5-1.7 GB peak), while 1.2.0 runs the same multilingual Qwen3-ASR for both languages (~3.7 GB peak). Idle VRAM stays at zero either way. Accepted trade-off: Qwen3's local transcription is much better, so the extra English VRAM is worth it.
+- **No list formatting for now.** Through 1.0.6 the Qwen3-4B normalizer turned spoken list cues (`list:`, `lista:`) into bullet lists. 1.2.0 pastes the raw Qwen3-ASR transcript plus deterministic number formatting, so it does not build lists. Accepted trade-off: Qwen3 transcribes far better locally, so losing list building for now is worth it.
 - **Faster.** On the shared 7-clip Portuguese benchmark the old pipeline took 71.8 s in total (56.1 s transcribing, 15.6 s normalizing) and the current one takes 13.1 s. Short warm dictations finish in about 0.3-0.5 s; the 190 s and 217 s clips finish in about 4.8 s and 6.3 s.
 - **Fewer errors.** Average WER on the same 7 clips dropped from 21.1% (Parakeet + Qwen3-4B normalizer) to 18.5% (Qwen3-ASR + deterministic formatter). The technical clip went from 48.7% raw to 30.8% once numbers came out as digits.
 - **More capable.** Number formatting covers Portuguese and English, and no LLM rewrites the transcript, so words are no longer dropped or reworded by a cleanup pass.

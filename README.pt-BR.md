@@ -35,6 +35,12 @@ A 1.0.6 rodava três modelos (Parakeet TDT v3 + s1-mini + normalizador Qwen3-4B)
 
 A VRAM em português ficou praticamente igual, em inglês aumentou porque um único modelo multilíngue atende os dois idiomas, e parado continua em zero. O disco caiu cerca de 2,3 GB. Metodologia completa nas [notas da 1.2.0](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/tag/v1.2.0).
 
+## Trade-offs e próximo passo
+
+- Sem formatação de listas por enquanto. Até a 1.0.6 o normalizador Qwen3-4B transformava comandos falados de lista (`list:`, `lista:`) em listas com marcadores. O caminho de transcrição crua do Qwen3-ASR colado desde a 1.0.7 não faz isso, e o formatador determinístico só reescreve números. Aceito: a transcrição local do Qwen3 é muito superior, então perder a montagem de listas por enquanto vale a pena.
+- Inglês usa mais VRAM, e isso também vale a pena. A 1.0.6 rodava um modelo menor só para inglês (~1,5-1,7 GB de pico); a 1.2.0 roda o Qwen3-ASR multilíngue para os dois idiomas (~3,7 GB de pico). O ganho de qualidade e velocidade do Qwen3 vale a VRAM extra.
+- Próximo passo: streaming. Hoje a transcrição é colada de uma vez quando você solta a tecla. O próximo desenvolvimento transforma a ditada em stream para o texto aparecer enquanto você fala e, depois, se possível, o stream se autoedita e aplica correções conforme avança.
+
 Só NVIDIA, por enquanto. O servidor de ASR e os binários CUDA vêm em builds CUDA, e é daí que sai o alvo de 8 GB. Em AMD não é plug and play: o llama.cpp publica builds Windows com Vulkan, então precisaria de um build manual ou de mudar a configuração.
 
 ## Instalação

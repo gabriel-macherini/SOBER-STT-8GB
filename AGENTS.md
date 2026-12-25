@@ -46,6 +46,11 @@ Two processes, each simple:
   / "N percent" to "N%", decimal words to separators). Articles stay words
   ("um evento", "a report"), quantities become digits ("um dia antes",
   "two weeks"). Don't reintroduce a second model without an explicit request.
+  List formatting from 1.0.6 (LLM normalizer) is gone on purpose; losing
+  lists and the heavier English VRAM were accepted because Qwen3 quality is
+  better.
+- Roadmap: next step is streaming dictation (text appears while speaking),
+  then a self-editing stream that corrects itself if feasible.
 - Never `await` the ASR pre-warm in `/start`, and always `.catch()` it: an
   unhandled rejection kills Node and takes the recorder host down.
 - Idle = zero VRAM: 60 s idle kill when cold, or persisted warm mode that

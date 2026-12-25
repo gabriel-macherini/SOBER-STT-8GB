@@ -14,7 +14,7 @@ that lives in `%TEMP%\sober-stt.token`.
 | AutoHotkey | v2 (`AutoHotkey64.exe`) | Runs `voice-tray.ahk` |
 | Mic | Fifine Hub as the Windows default input | Native winmm through `rec-host.ps1`, because `sox -d` is broken on Win11 |
 | ASR | `bin\llama\llama-server.exe` (`b13679`, CUDA 12.4) with `Qwen3-ASR-1.7B-Q8_0.gguf` (2.16 GB) + `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` (356 MB) | One server, spawned on demand |
-| Pipeline code | `runner.mjs` + `lib/asr.js` + `lib/numbers.js` | No LLM normalizer, no chunking; deterministic PT number formatting only |
+| Pipeline code | `runner.mjs` + `lib/asr.js` + `lib/numbers.js` | No LLM normalizer, no chunking; deterministic PT-BR and English number formatting only |
 
 ## Audio input
 

@@ -19,7 +19,21 @@ Four constraints shape everything here.
 - One gesture. Double-tap and hold CapsLock, nothing to bind, nothing to open before the first dictation. CapsLock keeps its normal job the rest of the time, and the gesture timings are constants at the top of `voice-tray.ahk` if you want to tune them.
 - Plug and play. The installer brings the runtime, the model, and the CUDA binaries, asks for no admin rights, and writes every machine path into `config.json` so the folder can move to another PC.
 - Zero VRAM when idle. The ASR server loads on demand and dies 60 s after the last dictation, or immediately on Exit. That is what makes an 8 GB card enough. The trade is disk: about 2.5 GB of model weights.
-- Few moving parts. One Node runner file with no npm dependencies, one persistent PowerShell recorder host, one ASR module (`lib/asr.js`) driving `llama-server`, and raw transcription pasted as-is, with no second model for cleanup. A tiny deterministic formatter (`lib/numbers.js`) turns spelled-out Portuguese numbers into digits, with no model and no added latency.
+- Few moving parts. One Node runner file with no npm dependencies, one persistent PowerShell recorder host, one ASR module (`lib/asr.js`) driving `llama-server`, and raw transcription pasted as-is, with no second model for cleanup. A tiny deterministic formatter (`lib/numbers.js`) turns spelled-out Portuguese and English numbers into digits, with no model and no added latency.
+
+## Compared with 1.0.6
+
+1.0.6 ran three models (Parakeet TDT v3 + s1-mini + Qwen3-4B normalizer). 1.2.0 runs one Qwen3-ASR-1.7B model plus a deterministic number formatter for Portuguese and English.
+
+| | 1.0.6 | 1.2.0 |
+|---|---|---|
+| Installer download | ~5.1 GB | ~3.3 GB |
+| Installed size | ~6.2 GB | ~3.95 GB |
+| VRAM while dictating (PT / EN) | ~3.6-3.8 GB / ~1.5-1.7 GB | ~3.7 GB / ~3.7 GB |
+| 7-clip PT benchmark, total | 71.8 s | 13.1 s (5.5x faster) |
+| 7-clip PT benchmark, WER | 21.1% | 18.5% |
+
+Portuguese VRAM is roughly unchanged, English is heavier because one multilingual model now serves both, and idle VRAM is still 0. Disk use is about 2.3 GB smaller. Full methodology in the [1.2.0 release notes](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/tag/v1.2.0).
 
 NVIDIA only, for now. The ASR server and CUDA binaries ship as CUDA builds, and that is where the 8 GB target comes from. On AMD it is not plug and play: llama.cpp publishes Windows Vulkan builds, so that would need a manual build or a config change.
 
@@ -62,7 +76,7 @@ The tray app and the Node runner talk over loopback only, behind a per-boot toke
 
 - `/stop` returns at once and the tray polls for the result, so the overlay keeps repainting while the ASR server works.
 - Recording pre-warms Qwen3-ASR in the background, hiding most of the cold load behind the time you spend speaking.
-- There is one model and no post-processing: what Qwen3-ASR returns is what gets pasted.
+- One model does the transcription; the only post-processing is the deterministic number formatter, which rewrites number phrases and leaves everything else verbatim.
 
 ## Privacy
 

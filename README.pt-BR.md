@@ -19,7 +19,21 @@ Quatro restrições moldam tudo aqui.
 - Um gesto. Dois toques no CapsLock e segurar, nada para vincular, nada para abrir antes da primeira ditada. O CapsLock continua sendo CapsLock no resto do tempo, e os tempos do gesto são constantes no topo do `voice-tray.ahk` se você quiser ajustar.
 - Plug and play. O instalador traz o runtime, o modelo e os binários CUDA, não pede permissão de administrador e grava todos os caminhos da máquina no `config.json`, então a pasta pode ir para outro PC.
 - Zero VRAM parado. O servidor de ASR sobe sob demanda e morre 60 s depois da última ditada, ou na hora ao sair. É isso que faz uma placa de 8 GB bastar. O preço é o disco: cerca de 2,5 GB de pesos.
-- Poucas peças móveis. Um arquivo Node de runner sem dependência de npm, um host PowerShell de gravação persistente, um módulo de ASR (`lib/asr.js`) controlando o `llama-server`, e a transcrição crua colada como veio, sem um segundo modelo para limpeza. Um formatador determinístico pequeno (`lib/numbers.js`) troca números por extenso em português por algarismos, sem modelo e sem latência extra.
+- Poucas peças móveis. Um arquivo Node de runner sem dependência de npm, um host PowerShell de gravação persistente, um módulo de ASR (`lib/asr.js`) controlando o `llama-server`, e a transcrição crua colada como veio, sem um segundo modelo para limpeza. Um formatador determinístico pequeno (`lib/numbers.js`) troca números por extenso em português e inglês por algarismos, sem modelo e sem latência extra.
+
+## Comparado com a 1.0.6
+
+A 1.0.6 rodava três modelos (Parakeet TDT v3 + s1-mini + normalizador Qwen3-4B). A 1.2.0 roda um modelo Qwen3-ASR-1.7B mais um formatador determinístico de números em português e inglês.
+
+| | 1.0.6 | 1.2.0 |
+|---|---|---|
+| Download do instalador | ~5,1 GB | ~3,3 GB |
+| Tamanho instalado | ~6,2 GB | ~3,95 GB |
+| VRAM ditando (PT / EN) | ~3,6-3,8 GB / ~1,5-1,7 GB | ~3,7 GB / ~3,7 GB |
+| Benchmark de 7 clipes PT, total | 71,8 s | 13,1 s (5,5x mais rápido) |
+| Benchmark de 7 clipes PT, WER | 21,1% | 18,5% |
+
+A VRAM em português ficou praticamente igual, em inglês aumentou porque um único modelo multilíngue atende os dois idiomas, e parado continua em zero. O disco caiu cerca de 2,3 GB. Metodologia completa nas [notas da 1.2.0](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/tag/v1.2.0).
 
 Só NVIDIA, por enquanto. O servidor de ASR e os binários CUDA vêm em builds CUDA, e é daí que sai o alvo de 8 GB. Em AMD não é plug and play: o llama.cpp publica builds Windows com Vulkan, então precisaria de um build manual ou de mudar a configuração.
 
@@ -62,7 +76,7 @@ O app de bandeja e o runner Node conversam só por loopback, atrás de um token 
 
 - O `/stop` responde na hora e a bandeja consulta o resultado, então o overlay continua se repintando enquanto o servidor de ASR trabalha.
 - A gravação pré-aquece o Qwen3-ASR em segundo plano, escondendo a maior parte da carga fria enquanto você fala.
-- É um modelo só e sem pós-processamento: o que o Qwen3-ASR devolve é o que é colado.
+- O modelo faz a transcrição; o único pós-processamento é o formatador determinístico de números, que reescreve frases numéricas e deixa o resto intacto.
 
 ## Privacidade
 

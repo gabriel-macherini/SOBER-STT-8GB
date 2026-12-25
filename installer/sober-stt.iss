@@ -8,7 +8,7 @@
 ; Build with:  pwsh tools/build-installer.ps1
 ; (regenerates generated-downloads.iss, then runs ISCC on this file)
 
-#define AppVersion "1.1.0"
+#define AppVersion "1.2.0"
 #define DistDir "..\dist\SOBER-STT"
 
 #include "generated-downloads-defs.iss"

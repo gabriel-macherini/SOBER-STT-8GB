@@ -41,10 +41,11 @@ Two processes, each simple:
   (`sober-stt.wav/.level/.phase/.last.json/.log`) live in `tmpDir`
   (`%TEMP%` by default); the WAV is deleted after every pipeline.
 - No LLM normalizer, no chunking, no model switching: the transcript from
-  Qwen3-ASR is pasted as-is, except for deterministic PT-BR number formatting
-  (`lib/numbers.js`: spelled-out cardinals to digits, "N por cento" to "N%").
-  Articles stay words ("um evento"), quantities become digits ("um dia antes").
-  Don't reintroduce a second model without an explicit request.
+  Qwen3-ASR is pasted as-is, except for deterministic PT-BR and English number
+  formatting (`lib/numbers.js`: spelled-out cardinals to digits, "N por cento"
+  / "N percent" to "N%", decimal words to separators). Articles stay words
+  ("um evento", "a report"), quantities become digits ("um dia antes",
+  "two weeks"). Don't reintroduce a second model without an explicit request.
 - Never `await` the ASR pre-warm in `/start`, and always `.catch()` it: an
   unhandled rejection kills Node and takes the recorder host down.
 - Idle = zero VRAM: 60 s idle kill when cold, or persisted warm mode that

@@ -35,7 +35,7 @@ Prerequisites: AutoHotkey v2 for Ahk2Exe, and Inno Setup 6
 
 ```powershell
 pwsh tools/build-portable.ps1   # dist/SOBER-STT: exe + portable Node + app files
-pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.1.0.exe
+pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.2.0.exe
 ```
 
 `build-portable.ps1` locates AutoHotkey on its own. Set `AHK_DIR` to a folder

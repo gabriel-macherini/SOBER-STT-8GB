@@ -1,4 +1,4 @@
-// Unit tests for the Portuguese number formatter in lib/numbers.js.
+// Unit tests for the Portuguese and English number formatter in lib/numbers.js.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { normalizeNumbers } from "../lib/numbers.js";
@@ -91,5 +91,55 @@ describe("normalizeNumbers: articles and ambiguity guards", () => {
       "Crie um evento no Google Calendar para levar a Ana no médico no Hospital São Luiz daqui a 1 semana, por favor. " +
       "Adicione também um reminder de notificação de 1 dia antes do evento.";
     assert.equal(normalizeNumbers(input), expected);
+  });
+});
+
+describe("normalizeNumbers: English cardinals", () => {
+  it("converts units, teens, tens, hundreds and scales with comma grouping", () => {
+    assert.equal(normalizeNumbers("I have twenty three apples"), "I have 23 apples");
+    assert.equal(normalizeNumbers("twenty-one days, thirty-two dollars"), "21 days, 32 dollars");
+    assert.equal(normalizeNumbers("three hundred twenty five"), "325");
+    assert.equal(normalizeNumbers("three hundred and twenty-five"), "325");
+    assert.equal(normalizeNumbers("one hundred and five"), "105");
+    assert.equal(normalizeNumbers("one thousand"), "1000");
+    assert.equal(normalizeNumbers("two thousand and twenty six"), "2026");
+    assert.equal(normalizeNumbers("twenty thousand"), "20,000");
+    assert.equal(normalizeNumbers("two million five hundred thousand"), "2,500,000");
+    assert.equal(normalizeNumbers("one billion"), "1,000,000,000");
+    assert.equal(normalizeNumbers("one hundred and twenty three thousand four hundred and fifty six"), "123,456");
+  });
+
+  it("handles 'a hundred', 'a thousand' and 'a million' as quantities", () => {
+    assert.equal(normalizeNumbers("a hundred dollars and a thousand more"), "100 dollars and 1000 more");
+    assert.equal(normalizeNumbers("a million reasons"), "1,000,000 reasons");
+    assert.equal(normalizeNumbers("a reminder for a meeting about an event"), "a reminder for a meeting about an event");
+    assert.equal(normalizeNumbers("an hour, a report"), "an hour, a report");
+  });
+
+  it("does not swallow an 'and' that joins separate numbers", () => {
+    assert.equal(normalizeNumbers("two and three, one and two"), "2 and 3, 1 and 2");
+    assert.equal(normalizeNumbers("two, three and four"), "2, 3 and 4");
+  });
+
+  it("converts decimals and percent", () => {
+    assert.equal(normalizeNumbers("three point one four"), "3.14");
+    assert.equal(normalizeNumbers("zero point six"), "0.6");
+    assert.equal(normalizeNumbers("two point five percent"), "2.5%");
+    assert.equal(normalizeNumbers("five percent"), "5%");
+    assert.equal(normalizeNumbers("five per cent"), "5%");
+    assert.equal(normalizeNumbers("100 percent"), "100%");
+    assert.equal(normalizeNumbers("5 percent"), "5%");
+    assert.equal(normalizeNumbers("5.5 percent"), "5.5%");
+  });
+
+  it("keeps 'one' in pronoun, idiom and proper-name contexts but converts quantities", () => {
+    assert.equal(
+      normalizeNumbers("one of the best, no one knows, the one I want, one by one, this one works, any one of them, one another"),
+      "one of the best, no one knows, the one I want, one by one, this one works, any one of them, one another",
+    );
+    assert.equal(normalizeNumbers("Xbox One and One Piece"), "Xbox One and One Piece");
+    assert.equal(normalizeNumbers("in one week"), "in 1 week");
+    assert.equal(normalizeNumbers("one percent"), "1%");
+    assert.equal(normalizeNumbers("one hundred and one"), "101");
   });
 });

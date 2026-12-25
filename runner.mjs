@@ -304,7 +304,7 @@ async function runPipeline(seq) {
       return done({ ok: false, error: "no-speech" });
     }
 
-    // Spelled-out PT numbers -> digits ("dois mil e vinte e seis" -> "2026").
+    // Spelled-out PT/EN numbers -> digits ("dois mil e vinte e seis" -> "2026", "twenty three" -> "23").
     const text = normalizeNumbers(raw);
     writeLast({ text, error: null });
     done({ ok: true, text });

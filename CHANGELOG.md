@@ -1,5 +1,41 @@
 # Changelog — SOBER-STT
 
+## [1.2.0] - 2026-12-25
+
+([compare with 1.1.0](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.1.0...v1.2.0))
+
+### Added
+- Deterministic English number formatting in `lib/numbers.js`: cardinals become digits (`twenty three` -> `23`, `one hundred and five` -> `105`, `two million five hundred thousand` -> `2,500,000`), spoken `point` becomes `.` (`three point one four` -> `3.14`), and `N percent` / `N per cent` becomes `N%`. Articles `a`/`an` stay words, `one` stays a word in pronouns, idioms and proper names (`one of them`, `no one`, `one by one`, `Xbox One`), and quantities become digits (`one week` -> `1 week`, `a hundred` -> `100`).
+- English uses comma thousands; Portuguese keeps dot thousands and its `vírgula`/`ponto` decimals. Both languages run in the same deterministic pass, with no model and no added latency.
+- 5 English tests in `test/numbers.test.mjs` (16 formatter tests, 24 total).
+
+### Changed
+- `ci.yml` runs `npm test` instead of only `test/units.test.mjs`, so both test files run on every push and PR.
+- README, README.pt-BR, AGENTS and docs/machine-setup describe the PT-BR and English formatter.
+
+### Compared with 1.0.6
+
+Two releases ago the app ran three models (Parakeet TDT v3, s1-mini, Qwen3-4B) and an LLM cleanup pass. Since 1.0.7 it runs one Qwen3-ASR-1.7B model, and since 1.1.0 a deterministic formatter handles spelled-out numbers without a model, so it adds no VRAM and no latency.
+
+| | 1.0.6 | 1.2.0 |
+|---|---|---|
+| Models | 3 (Parakeet + 2 normalizers) | 1 (Qwen3-ASR-1.7B + audio projector) |
+| Installer download | ~5.1 GB | ~3.3 GB |
+| Installed size | ~6.2 GB | ~3.95 GB |
+| VRAM while dictating, Portuguese | ~3.6-3.8 GB peak | ~3.7 GB peak (+3,743 MiB measured) |
+| VRAM while dictating, English | ~1.5-1.7 GB peak | ~3.7 GB peak (+3,743 MiB measured) |
+| RAM while loaded (working set) | not recorded | ~0.9 GB (llama-server 832 MB + runner 53 MB) |
+| VRAM idle | 0 | 0 (60 s after the last dictation) |
+| 7-clip PT benchmark, total time | 71.8 s | 13.1 s (5.5x faster) |
+| 7-clip PT benchmark, average WER | 21.1% | 18.5% |
+
+- **Lighter on disk.** About 1.8 GB less to download and 2.3 GB less installed, with one model instead of three.
+- **Same VRAM for Portuguese, heavier for English.** Portuguese peaked around the same ~3.7 GB before and after. English is the heavier case now: 1.0.6 used the smaller s1-mini normalizer there (~1.5-1.7 GB peak), while 1.2.0 runs the same multilingual Qwen3-ASR for both languages (~3.7 GB peak). Idle VRAM stays at zero either way.
+- **Faster.** On the shared 7-clip Portuguese benchmark the old pipeline took 71.8 s in total (56.1 s transcribing, 15.6 s normalizing) and the current one takes 13.1 s. Short warm dictations finish in about 0.3-0.5 s; the 190 s and 217 s clips finish in about 4.8 s and 6.3 s.
+- **Fewer errors.** Average WER on the same 7 clips dropped from 21.1% (Parakeet + Qwen3-4B normalizer) to 18.5% (Qwen3-ASR + deterministic formatter). The technical clip went from 48.7% raw to 30.8% once numbers came out as digits.
+- **More capable.** Number formatting covers Portuguese and English, and no LLM rewrites the transcript, so words are no longer dropped or reworded by a cleanup pass.
+- **How the numbers were measured.** 7 fixed PT clips, 3 runs, median per clip on the RTX 3070. Old column: Parakeet 0.6B (ONNX) + Qwen3-4B normalizer. Current: Qwen3-ASR-1.7B + deterministic formatter. WER is word error rate, lower is better. The 1.0.6 installer bundled whisper.cpp CUDA for Parakeet, so its short-clip transcription was faster than the benchmark's old column, but it still paid the normalizer stage and its VRAM. 1.0.6 VRAM peaks are estimated from that release's model deltas (Qwen3-4B +2,884 MiB, s1-mini +782 MiB, plus the 669 MB Parakeet model); 1.2.0 figures were measured directly (5,520 MiB in use while loaded vs 1,777 MiB idle baseline, back to baseline after killing the server).
+
 ## [1.1.0] - 2026-12-25
 
 ([compare with 1.0.7](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.0.7...v1.1.0))

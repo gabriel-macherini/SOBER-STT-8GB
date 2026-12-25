@@ -1,6 +1,6 @@
 # SOBER-STT-8GB
 
-Local voice dictation for Windows. Small by design: one gesture, nothing to configure, zero VRAM when idle. Tuned for an 8 GB card.
+Local voice dictation for Windows. Small by design: one gesture, one model, nothing to configure, zero VRAM when idle. Tuned for an 8 GB card.
 
 ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white)
 ![Node](https://img.shields.io/badge/Node-22+-339933?logo=node.js&logoColor=white)
@@ -10,30 +10,28 @@ Local voice dictation for Windows. Small by design: one gesture, nothing to conf
 
 [Português](README.pt-BR.md)
 
-![Dictating into OpenCode: the overlay shows Recording with live mic bars while the text lands in the prompt](docs/media/dictation-overlay.gif)
-
-Double-tap and hold **CapsLock**, speak, release. Your words are transcribed locally, cleaned up by a local LLM, and pasted into the window with focus. Warm dictation lands in about a second on an RTX 3070.
+Double-tap and hold **CapsLock**, speak, release. Your words are transcribed locally by **Qwen3-ASR-1.7B** and pasted into the window with focus. Warm dictation lands in a fraction of a second to a few seconds depending on length, on an RTX 3070.
 
 ## Design
 
 Four constraints shape everything here.
 
 - One gesture. Double-tap and hold CapsLock, nothing to bind, nothing to open before the first dictation. CapsLock keeps its normal job the rest of the time, and the gesture timings are constants at the top of `voice-tray.ahk` if you want to tune them.
-- Plug and play. The installer brings the runtime, the models, and the CUDA binaries, asks for no admin rights, and writes every machine path into `config.json` so the folder can move to another PC.
-- Zero VRAM when idle. Models load on demand and die 60 s after the last dictation, or immediately on Exit. That is what makes an 8 GB card enough. The trade is disk: about 5 GB of models.
-- Few moving parts. The runner is one Node file with no npm dependencies, recording is a single persistent PowerShell host, and the pipeline lives in a vendored `lib/` folder.
+- Plug and play. The installer brings the runtime, the model, and the CUDA binaries, asks for no admin rights, and writes every machine path into `config.json` so the folder can move to another PC.
+- Zero VRAM when idle. The ASR server loads on demand and dies 60 s after the last dictation, or immediately on Exit. That is what makes an 8 GB card enough. The trade is disk: about 2.5 GB of model weights.
+- Few moving parts. One Node runner file with no npm dependencies, one persistent PowerShell recorder host, one ASR module (`lib/asr.js`) driving `llama-server`, and raw transcription pasted as-is, with no second model for cleanup.
 
-NVIDIA only, for now. Both engines ship as CUDA builds, and that is where the 8 GB target comes from. On AMD it is not plug and play: llama.cpp publishes Windows Vulkan builds, whisper.cpp does not, so transcription there would need a build from source or would run at CPU speed.
+NVIDIA only, for now. The ASR server and CUDA binaries ship as CUDA builds, and that is where the 8 GB target comes from. On AMD it is not plug and play: llama.cpp publishes Windows Vulkan builds, so that would need a manual build or a config change.
 
 ## Install
 
-Download `SOBER-STT-Setup-*.exe` from [Releases](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/latest) and run it. The wizard asks for a folder (default `%LocalAppData%\SOBER-STT-8GB`, no admin rights needed) and a UI language, then checks your GPU. It lists exactly what it will download: about 5 GB of models and CUDA binaries, skipped when already present. Nothing else is needed on the target machine, no Node, no AutoHotkey, no clone.
+Download `SOBER-STT-Setup-*.exe` from [Releases](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/latest) and run it. The wizard asks for a folder (default `%LocalAppData%\SOBER-STT-8GB`, no admin rights needed) and a UI language, then checks your GPU. It lists exactly what it will download: about 3.3 GB total (Qwen3-ASR weights + projector, llama.cpp, CUDA runtime), skipped when already present. Nothing else is needed on the target machine, no Node, no AutoHotkey, no clone.
 
 | Need | Minimum | Notes |
 |---|---|---|
 | OS | Windows 10/11 x64 | The recorder and the paste step are Windows-only |
 | GPU | NVIDIA, 6+ GB VRAM | Everything the installer ships is CUDA; AMD would need a manual Vulkan build |
-| Disk | ~6 GB free | About 5 GB downloaded, plus staging during install |
+| Disk | ~4 GB free | About 3.3 GB downloaded, ~3.95 GB installed |
 | Mic | Any default Windows input | Check Settings > Privacy > Microphone if nothing records |
 | Shell | PowerShell 7 | Falls back to `powershell.exe` 5.1 on its own |
 
@@ -41,11 +39,9 @@ Download `SOBER-STT-Setup-*.exe` from [Releases](https://github.com/gabriel-mach
 
 1. Double-tap **CapsLock** and hold the second tap. The overlay shows live mic bars.
 2. Speak.
-3. Release. The cleaned text is pasted where your cursor is.
+3. Release. The transcript is pasted where your cursor is.
 
-The bars carry the phase color: green while recording, orange while transcribing, blue while normalizing. Esc cancels a recording. The tray menu holds the toggles, model switching, folder shortcuts, and Exit, which frees VRAM on the spot.
-
-![The tray menu: toggles, Switch model and Language submenus, folder shortcuts, Exit](docs/media/tray-menu.gif)
+The bars carry the phase color: green while recording, orange while transcribing. Esc cancels a recording. The tray menu holds the toggles, language, folder shortcuts, Copy last transcript, and Exit, which frees VRAM on the spot.
 
 ## How it works
 
@@ -56,7 +52,7 @@ CapsLock (AutoHotkey tray app)
 rec-host.ps1 ── mic ──► sober-stt.wav (+ live level 0-100)
    │  release → POST /stop (async, returns {seq} at once)
    ▼
-parakeet-cli ──► raw text ──► s1 (EN) / Qwen (PT/FR) ──► cleaned text
+llama-server (Qwen3-ASR-1.7B + mmproj) ──► transcript
    │  GET /result?seq=N
    ▼
 clipboard + Ctrl+V ──► focused window
@@ -64,28 +60,27 @@ clipboard + Ctrl+V ──► focused window
 
 The tray app and the Node runner talk over loopback only, behind a per-boot token, so a web page cannot reach your mic.
 
-- `/stop` returns at once and the tray polls for the result, so the overlay keeps repainting through transcribing and normalizing.
-- Recording pre-warms Qwen in the background. s1 stays on demand to leave VRAM headroom.
-- The normalizer prompt ships with the app and fixes punctuation, filler words, and code homophones (`Jason` to `JSON`), while keeping the language you dictated in.
+- `/stop` returns at once and the tray polls for the result, so the overlay keeps repainting while the ASR server works.
+- Recording pre-warms Qwen3-ASR in the background, hiding most of the cold load behind the time you spend speaking.
+- There is one model and no post-processing: what Qwen3-ASR returns is what gets pasted.
 
 ## Privacy
 
-Audio never leaves the machine. Transcription and normalization run locally, and the only network access is the installer fetching models and GPU binaries once, from Hugging Face and GitHub. The WAV is deleted after every dictation. The last transcript stays in `%TEMP%\sober-stt.last.json` unless you set `keepLastJson` to false.
+Audio never leaves the machine. Transcription runs locally, and the only network access is the installer fetching the model and GPU binaries once, from Hugging Face and GitHub. The WAV is deleted after every dictation. The last transcript stays in `%TEMP%\sober-stt.last.json` unless you set `keepLastJson` to false.
 
 ## Docs
 
 | Doc | What is in it |
 |---|---|
-| [configuration](docs/configuration.md) | `config.json` keys, overlay constants, swapping models |
+| [configuration](docs/configuration.md) | `config.json` keys, overlay constants |
 | [api](docs/api.md) | Loopback endpoints, the token, a PowerShell example |
 | [troubleshooting](docs/troubleshooting.md) | Nothing records or pastes, logs, port conflicts |
 | [building](docs/building.md) | Running from source, portable + installer builds, release flow, CI |
 | [machine setup](docs/machine-setup.md) | The machine this was tuned on, measured latencies |
-| [vendored lib](docs/vendor-lib.md) | Where `lib/` comes from and how to update it |
 
 ## Credits and licenses
 
-MIT for this repo. The installer fetches third-party weights and binaries: Parakeet TDT v3 (NVIDIA, CC-BY-4.0), Qwen3 (Apache-2.0), llama.cpp and whisper.cpp builds (MIT), s1-mini (see its model card). Check each upstream for its terms.
+MIT for this repo. The installer fetches third-party weights and binaries: Qwen3-ASR-1.7B (see its model card), llama.cpp builds (MIT). Check each upstream for its terms.
 
 ## License
 

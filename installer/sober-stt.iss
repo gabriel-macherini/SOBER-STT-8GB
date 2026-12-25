@@ -8,7 +8,7 @@
 ; Build with:  pwsh tools/build-installer.ps1
 ; (regenerates generated-downloads.iss, then runs ISCC on this file)
 
-#define AppVersion "1.0.6"
+#define AppVersion "1.0.7"
 #define DistDir "..\dist\SOBER-STT"
 
 #include "generated-downloads-defs.iss"
@@ -31,7 +31,7 @@ SetupIconFile=..\voice-idle.ico
 UninstallDisplayIcon={app}\SOBER-STT.exe
 ; Real disk need: staged app + everything in downloads.json (installed size)
 ExtraDiskSpaceRequired={#DownloadTotalBytes}
-; ~5 GB to download, ~6 GB on disk; allow resuming a slow first install
+; ~3.3 GB to download, ~3.95 GB on disk; allow resuming a slow first install
 AllowCancelDuringInstall=yes
 
 [Languages]
@@ -103,18 +103,18 @@ en.Incomplete=Incomplete install, failed to verify:
 pt.Incomplete=Instalação incompleta, faltou verificar:
 fr.Incomplete=Installation incomplète, vérification échouée :
 es.Incomplete=Instalación incompleta, no se pudo verificar:
-en.UninstQ=Also delete the downloaded models (~3.6 GB)?
-pt.UninstQ=Apagar também os modelos baixados (~3.6 GB)?
-fr.UninstQ=Supprimer aussi les modèles téléchargés (~3,6 Go) ?
-es.UninstQ=¿Eliminar también los modelos descargados (~3,6 GB)?
+en.UninstQ=Also delete the downloaded models (~2.5 GB)?
+pt.UninstQ=Apagar também os modelos baixados (~2,5 GB)?
+fr.UninstQ=Supprimer aussi les modèles téléchargés (~2,5 Go) ?
+es.UninstQ=¿Eliminar también los modelos descargados (~2,5 GB)?
 en.UninstQ2=Say No to keep them and speed up a future reinstall.
 pt.UninstQ2=Diga Não para manter e acelerar uma futura reinstalação.
 fr.UninstQ2=Répondez Non pour les garder et accélérer une réinstallation.
 es.UninstQ2=Diga No para conservarlos y acelerar una reinstalación.
-en.UninstState=Also remove settings (language, toggles, model choices)?
-pt.UninstState=Remover também as preferências (idioma, toggles, modelos)?
-fr.UninstState=Supprimer aussi les préférences (langue, options, modèles) ?
-es.UninstState=¿Eliminar también las preferencias (idioma, opciones, modelos)?
+en.UninstState=Also remove settings (language, toggles)?
+pt.UninstState=Remover também as preferências (idioma, toggles)?
+fr.UninstState=Supprimer aussi les préférences (langue, options) ?
+es.UninstState=¿Eliminar también las preferencias (idioma, opciones)?
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:TDesktop}"; GroupDescription: "{cm:GroupIcons}"; Flags: checkedonce
@@ -123,7 +123,6 @@ Name: "autostart"; Description: "{cm:TAutostart}"; GroupDescription: "{cm:GroupS
 
 [Dirs]
 Name: "{app}\models"
-Name: "{app}\bin\whisper"
 Name: "{app}\bin\llama"
 
 [Files]
@@ -140,7 +139,6 @@ Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [UninstallDelete]
 ; Binaries fetched at install time (not part of [Files])
 Type: filesandordirs; Name: "{app}\bin"
-Type: files; Name: "{app}\models\*.zip"
 
 [Run]
 Filename: "{app}\SOBER-STT.exe"; Description: "{cm:RunNow}"; Flags: postinstall nowait skipifsilent unchecked
@@ -157,7 +155,7 @@ begin
 end;
 
 const
-  MIN_VRAM_MB = 6144; { 6 GB: bundled Qwen + Parakeet peak need headroom on top }
+  MIN_VRAM_MB = 6144; { 6 GB: Qwen3-ASR needs headroom on top }
 
 { Fills GpuName/VramMB (MiB, -1 when unknown). Prefers nvidia-smi (exact),
   falls back to WMI (name only; AdapterRAM caps at 4 GB there, so it is
@@ -340,18 +338,11 @@ begin
     ZipFile := DestDir + '\' + DownloadFile(I);
     if DownloadExtract(I) then
     begin
-      { Some upstream zips nest files one level deep (whisper.cpp uses
-        Release\); flatten so bins land directly in the dest folder. }
-      if FileExists(ZipFile) then
-      begin
-        Exec('powershell.exe',
-          '-NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath ''' + ZipFile +
-        ''' -DestinationPath ''' + DestDir + ''' -Force; ' +
-        '$r=''' + DestDir + '\Release''; ' +
-        'if (Test-Path $r) { Move-Item $r\* ''' + DestDir + ''' -Force; Remove-Item $r }"',
+      Exec('powershell.exe',
+        '-NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath ''' + ZipFile +
+        ''' -DestinationPath ''' + DestDir + ''' -Force"',
         '', SW_HIDE, ewWaitUntilTerminated, Code);
-        DeleteFile(ZipFile);
-      end;
+      DeleteFile(ZipFile);
     end;
     if not FileExists(Check) then
       Failures := Failures + '  - ' + DownloadLabel(I) + ' (' + DownloadVersion(I) + ')' + #13#10;

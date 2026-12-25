@@ -2,15 +2,15 @@
 #SingleInstance Force
 Persistent
 
-APPVER := "1.0.6"
+APPVER := "1.0.7"
 
 ; Version resource for the compiled exe. Keep these in step with APPVER: version.txt
 ; is the source of truth and npm run check fails on drift. Without them Ahk2Exe
 ; stamps the AutoHotkey base version, so Windows file properties reported 2.0.30.
 ;@Ahk2Exe-SetProductName SOBER-STT
 ;@Ahk2Exe-SetDescription SOBER-STT (local dictation)
-;@Ahk2Exe-SetFileVersion 1.0.6
-;@Ahk2Exe-SetProductVersion 1.0.6
+;@Ahk2Exe-SetFileVersion 1.0.7
+;@Ahk2Exe-SetProductVersion 1.0.7
 ;@Ahk2Exe-SetCopyright (c) 2026 Gabriel Macherini
 
 ; ============================================================================
@@ -19,11 +19,11 @@ APPVER := "1.0.6"
 ; While this script runs, CapsLock gains a "double-tap and hold" gesture to
 ; record. CapsLock keeps working normally (~ prefix = key passes through).
 ;
-; Quitting the app = voice off + VRAM/RAM freed (kills s1/qwen).
+; Quitting the app = voice off + VRAM/RAM freed (kills Qwen3-ASR).
 ; The runner (runner.mjs) owns the pipeline; this script starts it on launch.
 ;
 ; Overlay: wave bars at the bottom, color per phase
-;   recording (green) -> transcribing (orange) -> normalizing (blue) -> hides
+;   recording (green) -> transcribing (orange) -> hides
 ; ============================================================================
 
 PORT := 8791
@@ -50,7 +50,6 @@ try {
         PORT := v
 } catch {
 }
-; Prefer the bundled portable Node (installer layout); fall back to PATH.
 PRESERVE_CLIPBOARD := true
 for cfgPath in [A_ScriptDir "\config.json", A_ScriptDir "\config.local.json"] {
     try {
@@ -80,11 +79,10 @@ BARGAP := 5
 BARH := 30
 COL_REC := "0x3FB950"   ; green
 COL_TRA := "0xF5A623"   ; orange
-COL_NOR := "0x4C9AFF"   ; blue
 
 LOGF := A_Temp "\sober-tray.log"
-; P2: level/phase live where the runner writes them (tmpDir, %TEMP% by
-; default). Refreshed from /health at boot; A_Temp is only the fallback.
+; Level/phase live where the runner writes them (tmpDir, %TEMP% by default).
+; Refreshed from /health at boot; A_Temp is only the fallback.
 LEVELF := A_Temp "\sober-stt.level"
 PHASEF := A_Temp "\sober-stt.phase"
 RefreshTmpPaths() {
@@ -103,18 +101,16 @@ RefreshTmpPaths() {
 }
 ; Persisted toggles live outside the install folder (which may be read-only).
 STATE_DIR := EnvGet("APPDATA") . "\SOBER-STT-8GB"
-WARMF := STATE_DIR "\warm.state"   ; "1" = keep models loaded
+WARMF := STATE_DIR "\warm.state"   ; "1" = keep model loaded
 REG_RUN := "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
 REG_NAME := "SOBER-STT"
 
 #Include locale.ahk
 LOCALEF := STATE_DIR "\locale"
-CHUNKF := STATE_DIR "\chunk.state"   ; "0" = single-call mode (default: chunks on)
 global SOBER_TOKEN := ""
 TOKENF := STATE_DIR "\sober-stt.token" ; per-boot API token written by runner.mjs
 ; The runner writes the per-boot token to the state dir AND tmpDir, and deletes
-; both on shutdown, so a missing, stale or wrong file is normal (a runner that
-; lost the bind race used to leave its own token behind). Both paths are
+; both on shutdown, so a missing, stale or wrong file is normal. Both paths are
 ; candidates; keep the first one the API actually accepts. Probes with TryHttp
 ; on purpose: HttpSend would call back into LoadToken on 403.
 LoadToken() {
@@ -127,8 +123,7 @@ LoadToken() {
             SOBER_TOKEN := t
             if (InStr(TryHttp("GET", "/health", 1500, ""), '"ok":true')) {
                 ; Candidate from tmpDir: repair the state-dir copy, which is
-                ; where the next boot reads it from. A stale file there used to
-                ; lock the tray out of a live runner for good.
+                ; where the next boot reads it from.
                 if (f != TOKENF) {
                     try FileDelete(TOKENF)
                     try FileAppend(t, TOKENF, "UTF-8")
@@ -165,12 +160,10 @@ SetLanguage(code, *) {
     } catch {
     }
     BuildTrayMenu()
-    RefreshModelsMenu()
 }
 
 global runnerPID := 0
 global warm := false
-global chunking := true
 global lastTapUp := 0
 global armed := false
 global downTime := 0
@@ -248,7 +241,7 @@ ShowOverlay() {
     global OVL, OVL_BARSS, OVL_COLOR
     if (!OVL)
         BuildOverlay()
-    ; U1: center on the monitor with the mouse, not the primary one.
+    ; Center on the monitor with the mouse, not the primary one.
     CoordMode "Mouse", "Screen"
     MouseGetPos &mx, &my
     mon := 1
@@ -281,7 +274,7 @@ HideOverlay() {
 
 UpdateOverlay(*) {
     global OVL, OVL_TEXT, OVL_BARSS, OVL_COLOR, OVL_TICK
-    global BARS, BARW, BARGAP, BARH, COL_REC, COL_TRA, COL_NOR, PHASEF, LEVELF
+    global BARS, BARW, BARGAP, BARH, COL_REC, COL_TRA, PHASEF, LEVELF
     phase := "recording"
     try {
         if FileExist(PHASEF)
@@ -296,8 +289,6 @@ UpdateOverlay(*) {
     col := COL_REC, label := T("ov.rec")
     if (phase = "transcribing") {
         col := COL_TRA, label := T("ov.tra")
-    } else if (phase = "normalizing") {
-        col := COL_NOR, label := T("ov.nor")
     }
     OVL_TEXT.Text := label
     if (col != OVL_COLOR) {
@@ -451,8 +442,7 @@ PollResult(*) {
         SetTimer(PollResult, 0)
         if (InStr(r, '"ok":false')) {
             SetState("idle")
-            ; U4: failures were silent since toasts were removed. One
-            ; balloon on error only; success stays quiet.
+            ; Failures are silent except one balloon; success stays quiet.
             try TrayTip(T("msg.fail"), "SOBER-STT", "Icon!")
             return
         }
@@ -465,8 +455,8 @@ PollResult(*) {
         return
     }
     if (POLL_N > 1200) {
-        ; B10: a long chunked dictation can outlast 3 min of polling. Don't
-        ; go idle while the runner is still processing; extend the wait.
+        ; A long dictation can outlast 3 min of polling. Don't go idle while
+        ; the runner is still processing; extend the wait.
         h := HttpGet("/health", 3000)
         if (InStr(h, '"processing":true')) {
             POLL_N := 1000
@@ -488,7 +478,7 @@ JsonUnescape(s) {
     return StrReplace(s, "\x00", "\")
 }
 
-; Put the window that was focused at /stop back on top before Ctrl+V (U2).
+; Put the window that was focused at /stop back on top before Ctrl+V.
 RestoreTarget(hwnd) {
     if (!hwnd)
         return
@@ -527,8 +517,7 @@ RestoreClipboard(*) {
     }
 }
 
-; Paste text into hwnd using AHK's native clipboard (all formats restored),
-; replacing the runner's three PowerShell/clip spawns (~1.4 s).
+; Paste text into hwnd using AHK's native clipboard (all formats restored).
 PasteText(text, hwnd) {
     global PRESERVE_CLIPBOARD, CLIP_SAVED, CLIP_TEXT
     saved := ""
@@ -666,27 +655,8 @@ ToggleAutostart(*) {
     }
 }
 
-ToggleChunk(*) {
-    global chunking, STATE_DIR, CHUNKF
-    chunking := !chunking
-    try {
-        if (!DirExist(STATE_DIR))
-            DirCreate(STATE_DIR)
-        try FileDelete(CHUNKF)
-        FileAppend(chunking ? "1" : "0", CHUNKF)
-    } catch {
-    }
-    HttpPost("/chunk", 5000, chunking ? '{"enabled":true}' : '{"enabled":false}')
-    if (chunking) {
-        A_TrayMenu.Check(T("menu.chunk"))
-    } else {
-        A_TrayMenu.Uncheck(T("menu.chunk"))
-    }
-}
-
 ; ---- Help ---------------------------------------------------------------
 ; Small window (not MsgBox) so the GitHub URL is a real clickable link.
-; Private -> public keeps the same URL as long as owner/name don't change.
 global HelpGui := ""
 ShowHelp(*) {
     global HelpGui
@@ -701,69 +671,7 @@ ShowHelp(*) {
     HelpGui.Show()
 }
 
-; ---- Model switching (Trocar modelo) --------------------------------------
-; Lists the model files dropped in models/ per slot; the runner validates
-; (extension, GGUF magic) and persists the choice per machine. "Padrão do
-; instalador" clears the override back to config.json.
-MODELS_DIR := A_ScriptDir "\models"
-global ModelsMenu := Menu()
-global SubParakeet := Menu(), SubS1 := Menu(), SubQwen := Menu()
-global ActiveModels := Map("parakeet", "", "s1", "", "qwen", "")
-
-RefreshModelsMenu() {
-    global SubParakeet, SubS1, SubQwen, ActiveModels, MODELS_DIR
-    try {
-        h := HttpGet("/health")
-        if (RegExMatch(h, '"modelsDir"\s*:\s*"((?:[^"\\]|\\.)*)"', &md))
-            MODELS_DIR := StrReplace(md[1], "\\", "\")
-        if (RegExMatch(h, '"parakeet"\s*:\s*"([^"]*)"', &m))
-            ActiveModels["parakeet"] := m[1]
-        if (RegExMatch(h, '"s1"\s*:\s*"([^"]*)"', &m))
-            ActiveModels["s1"] := m[1]
-        if (RegExMatch(h, '"qwen"\s*:\s*"([^"]*)"', &m))
-            ActiveModels["qwen"] := m[1]
-    } catch {
-    }
-    for sub in [SubParakeet, SubS1, SubQwen] {
-        try sub.Delete()
-    }
-    AddModelItems(SubParakeet, "parakeet", MODELS_DIR "\*.bin")
-    AddModelItems(SubS1, "s1", MODELS_DIR "\*.gguf")
-    AddModelItems(SubQwen, "qwen", MODELS_DIR "\*.gguf")
-}
-
-AddModelItems(sub, slot, pattern) {
-    global ActiveModels
-    active := ActiveModels[slot]
-    sub.Add(T("menu.def"), SwitchModel.Bind(slot, ""))
-    if (active = "")
-        sub.Check(T("menu.def"))
-    sub.Add()
-    Loop Files pattern {
-        name := A_LoopFileName
-        sub.Add(name, SwitchModel.Bind(slot, name))
-        if (name = active)
-            sub.Check(name)
-    }
-}
-
-SwitchModel(slot, file, *) {
-    r := HttpPost("/models", 8000, '{"slot":"' . slot . '","file":"' . file . '"}')
-    if (InStr(r, '"ok":true')) {
-        RefreshModelsMenu()
-    } else if (InStr(r, "too-big-confirm")) {
-        if (MsgBox(T("msg.bigmodel"), "SOBER-STT", "YesNo Icon!") = "Yes") {
-            r2 := HttpPost("/models", 8000, '{"slot":"' . slot . '","file":"' . file . '","confirmed":true}')
-            if (InStr(r2, '"ok":true')) {
-                RefreshModelsMenu()
-            }
-        }
-    }
-}
-
 ; ---- Support -------------------------------------------------------------
-; U5: no more treasure hunt in %TEMP%. Temp folder + last transcript live
-; in the tray menu; the runner log goes to <tmpDir>\sober-stt.log.
 OpenTempDir(*) {
     dir := ""
     try {
@@ -791,25 +699,18 @@ CopyLastTranscript(*) {
         }
     }
 }
+
 ; ---- Tray menu -------------------------------------------------------------
 ; Rebuilt on boot and on every language switch, so all labels follow T().
 ; The warm/autostart checks are reapplied here too (persisted elsewhere).
 global LangMenu := Menu()
 
 BuildTrayMenu() {
-    global ModelsMenu, SubParakeet, SubS1, SubQwen, LangMenu, MODELS_DIR
+    global LangMenu
     global ActiveLang, warm
     A_TrayMenu.Delete()
     A_TrayMenu.Add(T("menu.warm"), ToggleWarm)
     A_TrayMenu.Add(T("menu.autostart"), ToggleAutostart)
-    A_TrayMenu.Add(T("menu.chunk"), ToggleChunk)
-    ModelsMenu.Delete()
-    ModelsMenu.Add(T("slot.stt"), SubParakeet)
-    ModelsMenu.Add(T("slot.s1"), SubS1)
-    ModelsMenu.Add(T("slot.qwen"), SubQwen)
-    ModelsMenu.Add()
-    ModelsMenu.Add(T("menu.modelsdir"), (*) => Run(MODELS_DIR))
-    A_TrayMenu.Add(T("menu.models"), ModelsMenu)
     LangMenu.Delete()
     for code in ["en", "pt", "fr", "es"] {
         LangMenu.Add(LANG[code]["lang.name"], SetLanguage.Bind(code))
@@ -827,8 +728,6 @@ BuildTrayMenu() {
         A_TrayMenu.Check(T("menu.warm"))
     if (IsAutostart())
         A_TrayMenu.Check(T("menu.autostart"))
-    if (chunking)
-        A_TrayMenu.Check(T("menu.chunk"))
 }
 
 ; ---- Gesture: double-tap and hold CapsLock ---------------------------------
@@ -866,7 +765,7 @@ BuildTrayMenu() {
 }
 
 ; ---- Emergency cancel ------------------------------------------------------
-; U6: Esc aborts a recording while the overlay shows it (same as a short
+; Esc aborts a recording while the overlay shows it (same as a short
 ; double-tap). Guarded to the recording phase so Esc keeps working in the
 ; focused app at any other time.
 EscCancels() {
@@ -923,14 +822,4 @@ try {
     }
 } catch {
 }
-; Chunks default on (no file = on).
-try {
-    if (FileExist(CHUNKF) && Trim(FileRead(CHUNKF)) = "0") {
-        chunking := false
-        HttpPost("/chunk", 5000, '{"enabled":false}')
-        A_TrayMenu.Uncheck(T("menu.chunk"))
-    }
-} catch {
-}
-RefreshModelsMenu()
 SetState("idle")

@@ -30,7 +30,7 @@ check(
 );
 
 // Everything the installer copies verbatim or compiles.
-const shipped = ["runner.mjs", "rec-host.ps1", "config.json", "voice-tray.ahk", "locale.ahk", "lib", "prompts"];
+const shipped = ["runner.mjs", "rec-host.ps1", "config.json", "voice-tray.ahk", "locale.ahk", "lib"];
 const crlf = [];
 const scan = (rel) => {
   const url = new URL(`../${rel}`, import.meta.url);

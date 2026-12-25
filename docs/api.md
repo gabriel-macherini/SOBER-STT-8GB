@@ -8,16 +8,14 @@ your own front end: a Stream Deck, a hotkey script, a different overlay.
 
 | Endpoint | What |
 |---|---|
-| `POST /start` | Start recording |
-| `POST /stop` | Stop, transcribe and normalize. Returns `{seq}` at once. The caller polls `/result` and pastes the returned `text` (the tray app does it in AutoHotkey) |
-| `GET /result?seq=N` | Poll the pipeline result: `{done, ok, text, error}` |
-| `GET /last` | Last transcript (`raw`, `text`, `error`, `prompt`) |
+| `POST /start` | Start recording and pre-warm Qwen3-ASR |
+| `POST /stop` | Stop recording and transcribe. Returns `{seq}` at once. The caller polls `/result` and pastes the returned `text` (the tray app does it in AutoHotkey) |
+| `GET /result?seq=N` | Poll the dictation result: `{done, ok, text, error}` |
+| `GET /last` | Last dictation (`text`, `error`) |
 | `POST /cancel` | Cancel the recording |
-| `POST /kill` | Kill the LLM servers and free VRAM |
-| `POST /warm {"enabled":bool}` | Keep models loaded |
-| `POST /chunk {"enabled":bool}` | Chunk long dictations |
-| `POST /models {"slot","file"}` | Switch the model file for a slot |
-| `GET /health` | `{recording, processing, phase, modelsDir, tmpDir, deps}` |
+| `POST /kill` | Kill `llama-server` and free VRAM |
+| `POST /warm {"enabled":bool}` | Keep the model loaded between dictations |
+| `GET /health` | `{recording, processing, warm, phase, tmpDir, deps}` |
 
 ## Example
 
@@ -27,5 +25,6 @@ $tok = (Get-Content $env:TEMP\sober-stt.token -Raw).Trim()
   -Headers @{ 'X-SOBER-Token' = $tok } -UseBasicParsing).Content
 ```
 
-The `deps` field in that response is the quickest way to see what the runner
-found: binary paths, model files, and whether PowerShell 7 is present.
+The `deps` field in that response lists any missing ASR files
+(`llamaBin`, `asrModel`, `asrMmproj`), which is the quickest way to see
+what the runner found.

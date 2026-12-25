@@ -20,14 +20,12 @@ folder.
 
 | File | Destination |
 |---|---|
-| `https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q8_0.bin` | `models/` |
-| `https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/main/s1-mini-q4_k_m.gguf` | `models/` |
-| `https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf` | `models/` |
+| `https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf` | `models/` |
+| `https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` | `models/` |
 | llama.cpp `b13679` `llama-b13679-bin-win-cuda-12.4-x64.zip` (extract) | `bin/llama/` |
 | llama.cpp `b13679` `cudart-llama-bin-win-cuda-12.4-x64.zip` (extract) | `bin/llama/` |
-| whisper.cpp `b5454` `whisper-bin-win-cuda-12.4.0-x64.zip` (extract) | `bin/whisper/` |
 
-All three are CUDA builds. On an AMD card there is nothing to download here
+All binaries are CUDA builds. On an AMD card there is nothing to download here
 that will work, see the design note in [the README](../README.md#design).
 
 ## Building the installer
@@ -37,7 +35,7 @@ Prerequisites: AutoHotkey v2 for Ahk2Exe, and Inno Setup 6
 
 ```powershell
 pwsh tools/build-portable.ps1   # dist/SOBER-STT: exe + portable Node + app files
-pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.0.6.exe
+pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.0.7.exe
 ```
 
 `build-portable.ps1` locates AutoHotkey on its own. Set `AHK_DIR` to a folder
@@ -46,7 +44,7 @@ holding `Compiler\Ahk2Exe.exe` and `v2\AutoHotkey64.exe` to override that.
 ## Line endings
 
 The whole tree is LF (`.gitattributes`: `* text=auto eol=lf`), and the installer
-copies `runner.mjs`, `rec-host.ps1`, `config.json`, `lib/` and `prompts/`
+copies `runner.mjs`, `rec-host.ps1`, `config.json` and `lib/`
 verbatim. A Windows working tree with CRLF (`core.autocrlf=true`, the GitHub
 runner default) therefore ships files that do not match the repository, which is
 how 1.0.4 first shipped. `npm run check` fails when a shipped file comes out
@@ -91,5 +89,5 @@ gh release create vX.Y.Z --notes-file - dist/SOBER-STT-Setup-X.Y.Z.exe
 
 | Workflow | Trigger | What |
 |---|---|---|
-| `ci` | push to `main`, pull requests | `npm test` (20 cases) and `npm run check` (version drift) |
+| `ci` | push to `main`, pull requests | `npm test` (unit tests) and `npm run check` (version drift) |
 | `release` | `v*` tags | tests, portable build, installer build, GitHub release |

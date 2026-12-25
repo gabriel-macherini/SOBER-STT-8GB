@@ -6,13 +6,13 @@ paths and `%ENV%` references also work. A `config.local.json` next to it
 
 | Key | Default | What |
 |---|---|---|
-| `parakeetBin` / `parakeetModel` | `bin/whisper/...` / `models/ggml-parakeet-...bin` | Transcriber binary and model |
-| `llamaBin` / `s1Model` / `qwenModel` | `bin/llama/...` / `models/...` | LLM server binary and models |
-| `parakeetThreads` | `6` | Match your CPU core count |
-| `runnerPort` / `s1Port` / `qwenPort` | `8791` / `8080` / `8081` | Local ports. The tray reads `runnerPort` from `config.json` plus `config.local.json` |
+| `llamaBin` | `bin/llama/llama-server.exe` | llama.cpp server binary |
+| `asrModel` | `models/Qwen3-ASR-1.7B-Q8_0.gguf` | Qwen3-ASR weights |
+| `asrMmproj` | `models/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` | Qwen3-ASR audio projector |
+| `asrContext` | `8192` | Context size passed to `llama-server` (`-c`) |
+| `runnerPort` / `asrPort` | `8791` / `8080` | Local ports. The tray reads `runnerPort` from `config.json` plus `config.local.json` |
 | `tmpDir` | empty (`%TEMP%`) | Where the WAV, level, phase, log and last-transcript files live |
-| `promptFile` | `prompts/stt-system-prompt.md` | Normalizer prompt. `prompts/stt-system-prompt-v2.md` is there for A/B tests, and `last.json` records which one ran |
-| `keepLastJson` | `true` | Keep `%TEMP%\sober-stt.last.json` (raw and pasted text) for debugging. `false` writes nothing |
+| `keepLastJson` | `true` | Keep `%TEMP%\sober-stt.last.json` (`text` and `error`) for debugging. `false` writes nothing |
 | `preserveClipboard` | `true` | Restore the clipboard, all formats, about 400 ms after pasting; skipped if something else replaced the clipboard first |
 
 ## Overlay and gesture constants
@@ -23,25 +23,17 @@ These are not in `config.json`. They live at the top of `voice-tray.ahk`:
 |---|---|---|
 | `TAP_MAX` / `GAP` / `HOLD_MIN` | 400 / 800 / 200 ms | Gesture timing |
 | `BARS` / `BARW` / `BARGAP` / `BARH` | 17 / 4 / 5 / 30 | Overlay bar geometry |
-| `COL_REC` / `COL_TRA` / `COL_NOR` | green / orange / blue | Phase colors |
+| `COL_REC` / `COL_TRA` | green / orange | Phase colors |
 | `VOICE_DEBUG` | `false` | Gesture log in `%TEMP%\sober-tray.log` |
 
 ## Tray menu
 
-**Keep models loaded**, **Start with Windows**, **Split long texts (chunks)**
-(on by default, persisted in `%APPDATA%\SOBER-STT-8GB\chunk.state`),
-**Switch model**, **Open folder**, **Open temp folder**, **Copy last
-transcript**, **Help** (shows the app version), **Exit**, plus a **Language**
-submenu (English, Português, Français, Español, persisted in
-`%APPDATA%\SOBER-STT-8GB\locale`). All choices survive reboots. The app
+**Keep model loaded**, **Start with Windows**, **Language** (English,
+Português, Français, Español, persisted in `%APPDATA%\SOBER-STT-8GB\locale`),
+**Open folder**, **Open temp folder**, **Copy last transcript**, **Help**
+(shows the app version), **Exit**. All choices survive reboots, and the app
 follows the selected UI language.
 
-## Swapping models
-
-Drop a `.gguf` (LLM) or `.bin` (Parakeet) into `models/` and pick it in
-**Switch model**, per slot: transcription, EN normalization, PT/FR
-normalization. The runner validates the extension and the `GGUF` magic,
-applies it immediately (LLM servers reload on next use), and persists the
-choice in `%APPDATA%\SOBER-STT-8GB\models.override.json`. "Installer default"
-resets it. Files over 3 GB ask for confirmation, because of the 8 GB VRAM
-risk.
+**Keep model loaded** disables the 60 s idle kill, so `llama-server` stays
+warm between dictations. It is persisted in
+`%APPDATA%\SOBER-STT-8GB\warm.state` and restored at boot.

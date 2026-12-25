@@ -15,12 +15,16 @@ Two processes, each simple:
   space before `;` inside a string).
 - `runner.mjs` (Node 22, ESM, no deps) - HTTP API on `127.0.0.1:8791`
   (loopback only + per-boot `X-SOBER-Token` + Host/Origin checks),
-  spawns `rec-host.ps1`, uses the vendored `lib/` pipeline (see
-  `docs/vendor-lib.md`). `/stop` is async: returns `{started, seq}` at
-  once, result via `GET /result?seq=N`, so the AHK thread never blocks
-  and the overlay keeps repainting through the phases. Endpoints: `/start`,
-  `/stop`, `/result`, `/last`, `/cancel`, `/kill`, `/warm`, `/chunk`,
-  `/models`, `/health`.
+  spawns `rec-host.ps1`, calls `lib/asr.js`. `/stop` is async: returns
+  `{started, seq}` at once, result via `GET /result?seq=N`, so the AHK
+  thread never blocks and the overlay keeps repainting through the phases.
+  Endpoints: `/start`, `/stop`, `/result`, `/last`, `/cancel`, `/kill`,
+  `/warm`, `/health`.
+- `lib/asr.js` - one `llama-server` (Qwen3-ASR GGUF + audio projector
+  `--mmproj`), spawned on demand on `asrPort` with `-c asrContext`, flags
+  probed per binary. Exposes `configureAsr`, `asrFiles`, `ensureAsr`,
+  `killAsr`, `transcribeFile`, `transcribeTimeoutForSize`,
+  `extractTranscriptText`. `POST /v1/audio/transcriptions` returns `{text}`.
 - `rec-host.ps1` - persistent winmm recorder. Compiles the C# once, then
   takes one JSON object per line over stdin
   (`{"cmd":"start","wav":"...","level":"..."}` / `{"cmd":"stop"}` /
@@ -31,29 +35,28 @@ Two processes, each simple:
 
 - Machine paths come from `config.json`, optionally overridden by
   `config.local.json` (gitignored, never committed). The tray honors both
-  for `runnerPort`. No hardcoded machine paths (the one `C:/Users/the_s`
-  left in `lib/stt.js` is dead plugin code).
-- Runtime state lives in `%APPDATA%\SOBER-STT-8GB` (warm/chunk/locale/model
-  overrides/token), never next to the script. No hardcoded machine paths
-  (a stale absolute path left in `lib/stt.js` is dead plugin code). Temp files
+  for `runnerPort`. No hardcoded machine paths.
+- Runtime state lives in `%APPDATA%\SOBER-STT-8GB` (warm/locale/token),
+  never next to the script. Temp files
   (`sober-stt.wav/.level/.phase/.last.json/.log`) live in `tmpDir`
   (`%TEMP%` by default); the WAV is deleted after every pipeline.
-- Never `await` the LLM pre-warm in `/start`, and always `.catch()` it: an
+- No text normalizer, no chunking, no model switching: the transcript from
+  Qwen3-ASR is returned/pasted as-is. Don't reintroduce a second model
+  without an explicit request.
+- Never `await` the ASR pre-warm in `/start`, and always `.catch()` it: an
   unhandled rejection kills Node and takes the recorder host down.
-- Idle = zero VRAM: 60 s idle kill (cold) or warm loop touching the plugin's
-  120 s timer (warm). Pre-warm qwen only; s1 stays on demand (VRAM headroom
-  next to Parakeet's peak on 8 GB).
+- Idle = zero VRAM: 60 s idle kill when cold, or persisted warm mode that
+  keeps the server loaded.
 - `version.txt` is the version source of truth; `tools/check-version.mjs`
-  enforces installer AppVersion == CHANGELOG == `docs/building.md` example == `APPVER`.
+  enforces installer AppVersion == CHANGELOG == `docs/building.md` example ==
+  `APPVER` + exe resource, and LF line endings in shipped files.
 - Overlay/label colors and gesture timings are constants at the top of
-  `voice-tray.ahk`. `lib/` is vendored: don't hand-edit semantics, and keep
-  `STT_SYSTEM_PROMPT` in sync with `prompts/stt-system-prompt.md`
-  (`test/units.test.mjs` enforces it).
+  `voice-tray.ahk`.
 
 ## Verify
 
 ```powershell
-npm test            # 20 unit cases (node --test, no deps)
+npm test            # unit tests (node --test, no deps)
 npm run check       # node --check + version drift check
 & "C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe" /ErrorStdOut /Validate voice-tray.ahk
 $tok = Get-Content $env:TEMP\sober-stt.token -Raw

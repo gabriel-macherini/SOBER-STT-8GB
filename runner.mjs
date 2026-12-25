@@ -1,29 +1,24 @@
 // Standalone SOBER-STT runner.
 //
-// Exposes the STT pipeline (reused from the opencode-voice plugin's lib/) over a
-// tiny local HTTP API, so the AHK tray app can drive it from any focused window.
+// Exposes the local Qwen3-ASR pipeline over a tiny loopback HTTP API, so the
+// AHK tray app can drive it from any focused window.
 //
-//   POST /start            start recording
-//   POST /stop             stop + transcribe + normalize (async: returns
-//                          {started, seq} immediately; poll /result?seq=N)
-//   GET  /result?seq=N     pipeline result for a /stop ({done, ok, error, text})
-//   GET  /last             last pipeline I/O ({raw, text, error, prompt})
+//   POST /start            start recording (+ pre-warm the ASR server)
+//   POST /stop             stop + transcribe (async: returns {started, seq}
+//                          immediately; poll /result?seq=N)
+//   GET  /result?seq=N     dictation result ({done, ok, error, text})
+//   GET  /last             last dictation ({text, error})
 //   POST /cancel           cancel the current recording
-//   POST /kill             kill local LLM servers (free VRAM/RAM)
-//   POST /warm {enabled}   keep s1/qwen loaded, or restore the 1-min idle kill
-//   POST /models {slot, file} switch the model file for a slot
-//                          (slot: parakeet|s1|qwen, file: basename in models/
-//                          or "" for the installer default; persists per machine)
-//   POST /chunk {enabled}   chunk long dictations before normalizing
-//   GET  /health           { ok, recording, processing, warm, deps }
+//   POST /kill             kill llama-server (free VRAM/RAM)
+//   POST /warm {enabled}   keep the model loaded, or restore the idle kill
+//   GET  /health           { ok, recording, processing, warm, phase, deps }
 //
 // Recording uses a persistent PowerShell host (rec-host.ps1) that compiles the
 // winmm recorder once. Spawning rec.ps1 per dictation cost ~1.2s and clipped the
 // start of speech; the host brings that down to a few ms.
 //
-// Model lifecycle: servers are spawned on demand by the pipeline. Cold mode kills
-// them 1 minute after the last use; warm mode keeps them alive by touching the
-// plugin's 120s idle timer every 45s.
+// Model lifecycle: lib/asr.js spawns llama-server (Qwen3-ASR + mmproj) on
+// demand. Cold mode kills it 60 s after the last use; warm mode keeps it up.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -32,6 +27,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
+import { configureAsr, asrFiles, ensureAsr, killAsr, transcribeFile } from "./lib/asr.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -54,52 +50,50 @@ function loadConfig() {
 }
 const CONFIG = loadConfig();
 
-const stt = await import("./lib/stt.js");
-const { createClient } = await import("./lib/llm-client.js");
-const llmServers = await import("./lib/local-llm-manager.js");
-
 const PORT = CONFIG.runnerPort || 8791;
 const IDLE_KILL_MS = 60_000;
-const WARM_TOUCH_MS = 45_000;
 const REC_HOST = fileURLToPath(new URL("./rec-host.ps1", import.meta.url));
-// Mirrors the plugin options currently in cli.json.
-const OPTIONS = {
-  endpoint: CONFIG.endpoint || "http://127.0.0.1:8081/v1",
-  model: CONFIG.model || "qwen3-4b",
-  tmpDir: CONFIG.tmpDir || os.tmpdir(),
-  parakeetBin: resolvePath(CONFIG.parakeetBin),
-  parakeetModel: resolvePath(CONFIG.parakeetModel),
-  parakeetThreads: CONFIG.parakeetThreads || 6,
-  s1Model: resolvePath(CONFIG.s1Model),
-  qwenModel: resolvePath(CONFIG.qwenModel),
-  s1Endpoint: `http://127.0.0.1:${CONFIG.s1Port || 8080}/v1`,
-  qwenEndpoint: `http://127.0.0.1:${CONFIG.qwenPort || 8081}/v1`,
-  chunking: true,
-};
-llmServers.configureLocalLlm({
-  llamaBin: resolvePath(CONFIG.llamaBin),
-  s1Model: OPTIONS.s1Model,
-  qwenModel: OPTIONS.qwenModel,
-  s1Port: CONFIG.s1Port || 8080,
-  qwenPort: CONFIG.qwenPort || 8081,
-});
 
-// Swappable model files: the tray "Trocar modelo" menu drops a file in
-// models/ and POSTs it here. Overrides persist per machine in the state dir
-// (next to warm.state) and win over config.json until reset to "".
-const MODELS_DIR = resolvePath(CONFIG.modelsDir || "models");
-function stateDir() {
-  const base = process.env.APPDATA || path.join(os.homedir(), ".config");
-  return path.join(base, "SOBER-STT-8GB");
+const TMP_DIR = resolvePath(CONFIG.tmpDir || "") || os.tmpdir();
+const WAV_PATH = path.join(TMP_DIR, "sober-stt.wav");
+const LEVEL_PATH = path.join(TMP_DIR, "sober-stt.level");
+const PHASE_PATH = path.join(TMP_DIR, "sober-stt.phase");
+const LAST_PATH = path.join(TMP_DIR, "sober-stt.last.json");
+const LOG_PATH = path.join(TMP_DIR, "sober-stt.log");
+
+const logger = {
+  log(scope, message, level = "debug") {
+    if (level === "debug" && !process.env.VOICE_DEBUG) return;
+    console.log(`[${level}] ${scope}: ${message}`);
+  },
+};
+
+// The packaged tray starts the runner hidden, so stdout is lost. Mirror it
+// to %TEMP%/sober-stt.log for bug reports (fresh file past 512 KB).
+try {
+  if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 512 * 1024) fs.unlinkSync(LOG_PATH);
+} catch {}
+for (const m of ["log", "warn", "error"]) {
+  const orig = console[m].bind(console);
+  console[m] = (...a) => {
+    orig(...a);
+    try {
+      const ts = new Date().toISOString().slice(11, 23);
+      fs.appendFileSync(LOG_PATH, `${ts} ` + a.map((x) => String(x)).join(" ") + "\n");
+    } catch {}
+  };
 }
-function loadModelOverrides() {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(stateDir(), "models.override.json"), "utf8"));
-  } catch {
-    return {};
-  }
-}
-const MODEL_OVERRIDES = loadModelOverrides();
+
+configureAsr(
+  {
+    llamaBin: resolvePath(CONFIG.llamaBin),
+    asrModel: resolvePath(CONFIG.asrModel),
+    asrMmproj: resolvePath(CONFIG.asrMmproj),
+    asrPort: CONFIG.asrPort || 8080,
+    asrContext: CONFIG.asrContext || 8192,
+  },
+  logger,
+);
 
 // Loopback API auth: per-boot token so a web page can't drive the mic. The tray
 // app reads it from the state dir (or tmpDir) and sends it as X-SOBER-Token on
@@ -109,8 +103,12 @@ const MODEL_OVERRIDES = loadModelOverrides();
 // the bind race must never clobber (or delete) the token of the runner that
 // owns the port, or the tray would be locked out of a live runner.
 const TOKEN = crypto.randomBytes(24).toString("hex");
+function stateDir() {
+  const base = process.env.APPDATA || path.join(os.homedir(), ".config");
+  return path.join(base, "SOBER-STT-8GB");
+}
 function tokenPaths() {
-  return [...new Set([OPTIONS.tmpDir, stateDir()])].map((dir) => path.join(dir, "sober-stt.token"));
+  return [...new Set([TMP_DIR, stateDir()])].map((dir) => path.join(dir, "sober-stt.token"));
 }
 function writeTokenFile() {
   for (const p of tokenPaths()) {
@@ -128,47 +126,11 @@ function removeTokenFile() {
   }
 }
 
-function activeModels() {
-  return {
-    parakeet: path.basename(OPTIONS.parakeetModel),
-    s1: path.basename(llmServers.SERVERS_META?.s1?.modelFile || ""),
-    qwen: path.basename(llmServers.SERVERS_META?.qwen?.modelFile || ""),
-  };
-}
-
-// Re-resolve model paths (config + overrides) and push them into the lib.
-// Called once at boot and on every POST /models. killSlot drops the running
-// server for that slot so the new file loads on next use (parakeet is
-// stateless: each dictation spawns it, so nothing to kill there).
-function applyModelOverrides(killSlot) {
-  OPTIONS.parakeetModel = MODEL_OVERRIDES.parakeet
-    ? path.join(MODELS_DIR, MODEL_OVERRIDES.parakeet)
-    : resolvePath(CONFIG.parakeetModel);
-  OPTIONS.s1Model = MODEL_OVERRIDES.s1
-    ? path.join(MODELS_DIR, MODEL_OVERRIDES.s1)
-    : resolvePath(CONFIG.s1Model);
-  OPTIONS.qwenModel = MODEL_OVERRIDES.qwen
-    ? path.join(MODELS_DIR, MODEL_OVERRIDES.qwen)
-    : resolvePath(CONFIG.qwenModel);
-  stt.configureSttRuntime(OPTIONS, logger);
-  llmServers.configureLocalLlm({ s1Model: OPTIONS.s1Model, qwenModel: OPTIONS.qwenModel });
-  if (killSlot === "s1" || killSlot === "qwen") {
-    try {
-      llmServers.killServer(killSlot, logger);
-    } catch {}
-  }
-}
-
-// Mic level file, read by the overlay in voice-tray.ahk.
-const LEVEL_PATH = OPTIONS.tmpDir + "/sober-stt.level";
-// Current pipeline phase, read by the overlay to pick label/color.
-const PHASE_PATH = OPTIONS.tmpDir + "/sober-stt.phase";
 // Last pipeline results by seq, so the tray app can poll without blocking.
 const RESULTS = new Map();
 let pipelineSeq = 0;
-// Last pipeline I/O, for debugging what was heard vs produced.
-// Disabled with "keepLastJson": false in config (privacy).
-const LAST_PATH = OPTIONS.tmpDir + "/sober-stt.last.json";
+
+// Last dictation output for debugging (privacy: "keepLastJson": false).
 function writeLast(payload) {
   if (CONFIG.keepLastJson === false) return;
   try {
@@ -177,14 +139,14 @@ function writeLast(payload) {
 }
 
 // The last dictation WAV is useless once transcribed: delete it so the
-// microphone's latest audio never sits in %TEMP% (S3).
+// microphone's latest audio never sits in %TEMP%.
 function dropWav() {
   try {
-    fs.unlinkSync(stt.getSttWavPath());
+    fs.unlinkSync(WAV_PATH);
   } catch {}
 }
 
-// recording -> transcribing -> normalizing -> idle
+// recording -> transcribing -> idle
 let phase = "idle";
 function writePhase(value) {
   phase = value;
@@ -193,74 +155,9 @@ function writePhase(value) {
   } catch {}
 }
 
-const logger = {
-  log(scope, message, level = "debug") {
-    if (level === "debug" && !process.env.VOICE_DEBUG) return;
-    console.log(`[${level}] ${scope}: ${message}`);
-  },
-};
-
-// The packaged tray starts the runner hidden, so stdout is lost. Mirror it
-// to %TEMP%/sober-stt.log for bug reports (fresh file past 512 KB).
-const LOG_PATH = OPTIONS.tmpDir + "/sober-stt.log";
-try {
-  if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 512 * 1024) fs.unlinkSync(LOG_PATH);
-} catch {}
-for (const m of ["log", "warn", "error"]) {
-  const orig = console[m].bind(console);
-  console[m] = (...a) => {
-    orig(...a);
-    try {
-      const ts = new Date().toISOString().slice(11, 23);
-      fs.appendFileSync(LOG_PATH, `${ts} ` + a.map((x) => String(x)).join(" ") + "\n");
-    } catch {}
-  };
-}
-
-// STT system prompt: canonical copy lives in prompts/ (configurable via
-// promptFile, so prompt variants can be A/B tested). Falls back to the lib
-// default if the file is missing. The leading <!-- --> doc block is stripped
-// so it never reaches the model.
-function loadPromptFile() {
-  const rel = CONFIG.promptFile || "prompts/stt-system-prompt.md";
-  const name = String(rel).replace(/\\/g, "/").split("/").pop();
-  try {
-    const file = resolvePath(rel);
-    const stripped = fs
-      .readFileSync(file, "utf8")
-      .replace(/^<!--[\s\S]*?-->\s*/, "")
-      .replace(/\s+$/, "");
-    if (stripped.trim()) {
-      logger.log("VOICE", `Using ${rel}`, "debug");
-      return { source: name, text: stripped };
-    }
-  } catch (e) {
-    logger.log("VOICE", `Prompt file unreadable, using lib default: ${e.message}`, "warn");
-  }
-  return { source: "lib", text: stt.STT_SYSTEM_PROMPT };
-}
-const STT_PROMPT = loadPromptFile();
-const PROMPT_SOURCE = STT_PROMPT.source;
-const STT_TEXT = STT_PROMPT.text;
-
-// The pipeline reads model/mic from a kv store; standalone we keep it in memory.
-const kv = {
-  store: { "stt.model": "large-v3-turbo-q5_0", "stt.mic": "", "stt.api.model": "" },
-  get(key, dflt) {
-    return this.store[key] ?? dflt;
-  },
-  set(key, value) {
-    this.store[key] = value;
-  },
-};
-
-applyModelOverrides();
-const { complete } = createClient(OPTIONS, logger);
-
 let processing = false;
 let recording = false;
 let warm = false;
-let warmTimer = null;
 let idleTimer = null;
 
 // ---- Recorder host ---------------------------------------------------------
@@ -327,7 +224,7 @@ function ensureHost() {
   });
   hostProc.stderr.on("data", (data) => logger.log("REC", String(data).trim(), "warn"));
   hostProc.on("error", dropHost);
-  // P9: a dead host must not leave commands hanging until the 15 s timeout.
+  // A dead host must not leave commands hanging until the 15 s timeout.
   hostProc.on("exit", () => dropHost());
   hostReady = new Promise((resolve) => hostPending.push(resolve));
   return hostReady;
@@ -350,15 +247,7 @@ function hostCmd(line) {
   });
 }
 
-// ---- Local LLM lifecycle ---------------------------------------------------
-function killServers() {
-  try {
-    llmServers.killAll(logger);
-  } catch (e) {
-    logger.log("VOICE", `killAll failed: ${e.message}`, "warn");
-  }
-}
-
+// ---- Model lifecycle -------------------------------------------------------
 function clearIdle() {
   if (idleTimer) {
     clearTimeout(idleTimer);
@@ -366,53 +255,27 @@ function clearIdle() {
   }
 }
 
-// Cold mode: drop the servers 1 min after the last use. Warm mode: leave them up.
+// Cold mode: drop llama-server 1 min after the last use. Warm mode: leave it up.
 function scheduleIdleKill() {
   clearIdle();
   if (warm) return;
-  idleTimer = setTimeout(killServers, IDLE_KILL_MS);
+  idleTimer = setTimeout(() => {
+    logger.log("ASR", "Idle timeout - killing llama-server", "debug");
+    killAsr();
+  }, IDLE_KILL_MS);
   idleTimer.unref?.();
 }
 
-function stopWarmLoop() {
-  if (warmTimer) {
-    clearInterval(warmTimer);
-    warmTimer = null;
-  }
-}
-
-// Keep s1/qwen loaded: touch the idle timer well under the plugin's 120s window.
-function startWarmLoop() {
-  stopWarmLoop();
-  warmTimer = setInterval(() => {
-    for (const key of ["s1", "qwen"]) {
-      try {
-        llmServers.touchServer(key, logger);
-      } catch {}
-    }
-  }, WARM_TOUCH_MS);
-  warmTimer.unref?.();
-  for (const key of ["s1", "qwen"]) {
-    llmServers
-      .ensureServer(key, logger)
-      .catch((e) => logger.log("VOICE", `warm ${key} failed: ${e.message}`, "warn"));
-  }
-}
-
-// The tray app pastes the returned text itself (AutoHotkey clipboard and
-// keybd_event): no pwsh/clip spawns per dictation.
-
 // ---- Pipeline --------------------------------------------------------------
 // Runs in the background: /stop returns {started, seq} immediately so the AHK
-// overlay keeps repainting while the phases change. (A blocking /stop froze the
-// AHK thread inside the HTTP call, so transcribing/normalizing never painted.)
+// overlay keeps repainting while the phase changes.
 async function runPipeline(seq) {
   processing = true;
   const done = (payload) => {
     RESULTS.set(seq, { seq, done: true, ...payload });
     if (RESULTS.size > 5) RESULTS.delete(RESULTS.keys().next().value);
     // One line per dictation in %TEMP%/sober-stt.log: the cause of a failure
-    // (no-speech, STT error) is what bug reports need.
+    // (no-speech, ASR error) is what bug reports need.
     logger.log(
       "PIPE",
       `seq=${seq} ok=${payload.ok} error=${payload.error || "-"} chars=${(payload.text || "").length}`,
@@ -420,7 +283,6 @@ async function runPipeline(seq) {
     );
     processing = false;
     writePhase("idle");
-    stt.markSttIdle();
     dropWav();
     scheduleIdleKill();
   };
@@ -429,25 +291,22 @@ async function runPipeline(seq) {
     recording = false;
 
     writePhase("transcribing");
-    const result = stt.isSttApiConfigured()
-      ? await stt.transcribeSttApiCall(kv, logger)
-      : await stt.transcribeSttRecording(kv, logger);
+    const result = await transcribeFile(WAV_PATH);
 
     if (result?.error) {
-      writeLast({ raw: null, text: null, error: result.error });
+      writeLast({ text: null, error: result.error });
       return done({ ok: false, error: result.error });
     }
-    if (!result?.text) {
-      writeLast({ raw: null, text: null, error: "no-speech" });
+    const text = result?.text || "";
+    if (!text) {
+      writeLast({ text: null, error: "no-speech" });
       return done({ ok: false, error: "no-speech" });
     }
 
-    writePhase("normalizing");
-    const normalized = await stt.normalizeHybrid(complete, result.text, "", STT_TEXT, logger);
-    const text = normalized?.text || result.text;
-    writeLast({ raw: result.text, text, error: normalized?.error || null, prompt: PROMPT_SOURCE });
+    writeLast({ text, error: null });
     done({ ok: true, text });
   } catch (e) {
+    writeLast({ text: null, error: e.message });
     done({ ok: false, error: e.message });
   }
 }
@@ -489,17 +348,11 @@ function send(res, code, payload) {
 // copy may miss them. Surfaced in /health so the tray app (or a user with
 // curl) can say exactly what is missing.
 function checkDeps() {
-  const files = {
-    parakeetBin: OPTIONS.parakeetBin,
-    parakeetModel: OPTIONS.parakeetModel,
-    llamaBin: llmServers.SERVERS_META?.s1?.bin,
-    s1Model: llmServers.SERVERS_META?.s1?.modelFile,
-    qwenModel: llmServers.SERVERS_META?.qwen?.modelFile,
-  };
+  const files = asrFiles();
   const missing = Object.entries(files)
     .filter(([, p]) => !p || !fs.existsSync(p))
     .map(([k]) => k);
-  return { ok: missing.length === 0, missing, active: activeModels() };
+  return { ok: missing.length === 0, missing };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -507,7 +360,7 @@ const server = http.createServer(async (req, res) => {
   const method = req.method;
 
   try {
-    // S1: loopback alone doesn't stop a web page (CORS blocks reading, not
+    // Loopback alone doesn't stop a web page (CORS blocks reading, not
     // sending). Require the loopback host, no Origin, and the per-boot token.
     // Brackets first: splitting "[::1]:8791" on ":" would leave "[".
     let host = String(req.headers.host || "").toLowerCase();
@@ -520,7 +373,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 403, { ok: false, error: "bad-token" });
 
     if (method === "GET" && reqPath === "/health") {
-      return send(res, 200, { ok: true, recording, processing, warm, phase, modelsDir: MODELS_DIR, tmpDir: OPTIONS.tmpDir, deps: checkDeps() });
+      return send(res, 200, { ok: true, recording, processing, warm, phase, tmpDir: TMP_DIR, deps: checkDeps() });
     }
     if (method === "GET" && reqPath === "/last") {
       try {
@@ -532,17 +385,14 @@ const server = http.createServer(async (req, res) => {
     if (method === "POST" && reqPath === "/start") {
       if (recording || processing) return send(res, 200, { ok: true, recording });
       await ensureHost();
-      // P9: a host "err ..." reply is a failed start, not a recording.
-      const started = await hostCmd(JSON.stringify({ cmd: "start", wav: stt.getSttWavPath(), level: LEVEL_PATH }));
+      // A host "err ..." reply is a failed start, not a recording.
+      const started = await hostCmd(JSON.stringify({ cmd: "start", wav: WAV_PATH, level: LEVEL_PATH }));
       if (!String(started).startsWith("ok")) return send(res, 500, { ok: false, error: String(started) });
       recording = true;
       writePhase("recording");
-      // Pre-warm qwen while parakeet transcribes (~1s): hides the ~1.5s cold
-      // load so even cold starts feel warm. Qwen-only: s1+qwen+parakeet peaks
-      // would leave no VRAM headroom on 8GB. Fire-and-forget (never await).
-      llmServers
-        .ensureServer("qwen", logger)
-        .catch((e) => logger.log("VOICE", `pre-warm qwen failed: ${e.message}`, "warn"));
+      // Pre-warm Qwen3-ASR while the user speaks, hiding the cold load.
+      // Fire-and-forget (never await).
+      void ensureAsr().catch((e) => logger.log("VOICE", `pre-warm ASR failed: ${e.message}`, "warn"));
       return send(res, 200, { ok: true, recording: true });
     }
     if (method === "POST" && reqPath === "/stop") {
@@ -567,12 +417,12 @@ const server = http.createServer(async (req, res) => {
         dropWav();
       }
       writePhase("idle");
-      stt.markSttIdle();
+      scheduleIdleKill();
       return send(res, 200, { ok: true, cancelled: true });
     }
     if (method === "POST" && reqPath === "/kill") {
       clearIdle();
-      killServers();
+      killAsr();
       return send(res, 200, { ok: true });
     }
     if (method === "POST" && reqPath === "/warm") {
@@ -580,64 +430,12 @@ const server = http.createServer(async (req, res) => {
       if (body.__tooBig) return send(res, 413, { ok: false, error: "body-too-big" });
       warm = Boolean(body.enabled);
       if (warm) {
-        startWarmLoop();
+        clearIdle();
+        void ensureAsr().catch((e) => logger.log("VOICE", `warm ASR failed: ${e.message}`, "warn"));
       } else {
-        stopWarmLoop();
         scheduleIdleKill();
       }
       return send(res, 200, { ok: true, warm });
-    }
-    if (method === "POST" && reqPath === "/chunk") {
-      const body = await readBody(req);
-      if (body.__tooBig) return send(res, 413, { ok: false, error: "body-too-big" });
-      OPTIONS.chunking = body.enabled !== false;
-      stt.configureSttRuntime(OPTIONS, logger);
-      return send(res, 200, { ok: true, chunking: OPTIONS.chunking });
-    }
-    if (method === "POST" && reqPath === "/models") {
-      const body = await readBody(req);
-      if (body.__tooBig) return send(res, 413, { ok: false, error: "body-too-big" });
-      const slot = String(body.slot || "");
-      const file = String(body.file || "");
-      const known = ["parakeet", "s1", "qwen"];
-      if (!known.includes(slot)) return send(res, 400, { ok: false, error: "unknown-slot" });
-      if (!file) {
-        delete MODEL_OVERRIDES[slot]; // back to the installer default
-      } else {
-        if (file.includes("/") || file.includes("\\") || file.includes(".."))
-          return send(res, 400, { ok: false, error: "bad-filename" });
-        const wantExt = slot === "parakeet" ? ".bin" : ".gguf";
-        if (!file.toLowerCase().endsWith(wantExt))
-          return send(res, 400, { ok: false, error: `expected-${wantExt}` });
-        const full = path.join(MODELS_DIR, file);
-        let st;
-        try {
-          st = fs.statSync(full);
-        } catch {
-          return send(res, 404, { ok: false, error: "not-found" });
-        }
-        if (!st.isFile() || st.size < 1024 * 1024)
-          return send(res, 400, { ok: false, error: "bad-file" });
-        if (wantExt === ".gguf") {
-          const fd = fs.openSync(full, "r");
-          const head = Buffer.alloc(4);
-          fs.readSync(fd, head, 0, 4, 0);
-          fs.closeSync(fd);
-          if (head.toString("ascii") !== "GGUF")
-            return send(res, 400, { ok: false, error: "not-gguf" });
-        }
-        if (st.size > 3 * 1024 * 1024 * 1024 && body.confirmed !== true)
-          return send(res, 400, { ok: false, error: "too-big-confirm", size: st.size });
-        MODEL_OVERRIDES[slot] = file;
-      }
-      try {
-        fs.mkdirSync(stateDir(), { recursive: true });
-        fs.writeFileSync(path.join(stateDir(), "models.override.json"), JSON.stringify(MODEL_OVERRIDES, null, 2));
-      } catch (e) {
-        return send(res, 500, { ok: false, error: e.message });
-      }
-      applyModelOverrides(slot);
-      return send(res, 200, { ok: true, active: activeModels() });
     }
     return send(res, 404, { ok: false, error: "not-found" });
   } catch (e) {
@@ -660,8 +458,7 @@ server.listen(PORT, "127.0.0.1", () => {
 
 function shutdown() {
   clearIdle();
-  stopWarmLoop();
-  killServers();
+  killAsr();
   removeTokenFile();
   if (hostProc) {
     try {

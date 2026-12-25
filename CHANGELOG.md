@@ -1,5 +1,22 @@
 # Changelog — SOBER-STT
 
+## [1.0.7] - 2026-12-25
+
+([compare with 1.0.6](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.0.6...v1.0.7))
+
+### Changed
+- Replaced the three-model pipeline (Parakeet TDT v3 + s1-mini + Qwen3-4B normalizer) with a single `Qwen3-ASR-1.7B` model served by `llama-server`. New `lib/asr.js` owns spawn, health, idle kill, and `/v1/audio/transcriptions`; the runner pre-warms it on `/start`.
+- Transcription is raw. No normalizer prompt, language detection, chunking, or heuristic cleanup: the ASR transcript is pasted as-is. The 7-clip PT comparison showed raw Qwen3-ASR matching the hybrid average (21.0% WER vs 19.9% TAGARELA raw / 21.1% with normalizer) while transcribing about 4x faster and freeing the normalizer's VRAM.
+- `config.json` now holds `runnerPort`, `asrPort`, `llamaBin`, `asrModel`, `asrMmproj`, `asrContext`, `tmpDir`, `preserveClipboard`, `keepLastJson`.
+- Overlay has two phases: recording (green) and transcribing (orange); the normalizing phase is gone.
+- `sober-stt.last.json` is now `{ text, error }` (no `raw` or `prompt`).
+- Installer downloads 4 items (~3.3 GB download, ~3.95 GB installed): Qwen3-ASR weights + projector, llama.cpp b13679, CUDA runtime.
+
+### Removed
+- `lib/stt.js`, `lib/local-llm-manager.js`, `lib/llm-client.js`, `lib/session.js`, `prompts/`, `docs/vendor-lib.md`, `test/captures/`, and old demo GIFs.
+- Tray model switching (`POST /models`), chunk toggle (`POST /chunk`), and the unused `GET /models` endpoint. Tray menu now has warm, autostart, language, folders, copy last, help, exit.
+- Installer items for Parakeet, s1-mini, Qwen3-4B, and whisper.cpp.
+
 ## [1.0.6] - 2026-12-23
 
 ([compare with 1.0.5](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.0.5...v1.0.6))

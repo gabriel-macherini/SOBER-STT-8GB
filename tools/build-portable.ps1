@@ -7,7 +7,7 @@ param([switch]$NoNode)
 # at a freshly unpacked ahk-v2.zip + Ahk2Exe.exe).
 #
 # Output: dist/SOBER-STT/ with SOBER-STT.exe (compiled tray app, no AutoHotkey
-# needed on target), runner.mjs, lib/, rec-host.ps1, config.json, prompts/,
+# needed on target), runner.mjs, lib/, rec-host.ps1, config.json,
 # node/ (portable Node, skipped with -NoNode), and empty models/ + bin/ dirs
 # (filled by the installer at install time from installer/downloads.json).
 $ErrorActionPreference = "Stop"
@@ -49,7 +49,6 @@ Write-Host "== staging $DIST"
 Remove-Item -Recurse -Force $DIST -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $DIST | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $DIST "models") | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $DIST "bin\whisper") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $DIST "bin\llama") | Out-Null
 
 Write-Host "== compiling tray app"
@@ -72,7 +71,6 @@ Copy-Item (Join-Path $ROOT "voice-idle.ico") $DIST
 Copy-Item (Join-Path $ROOT "voice-rec.ico") $DIST
 Copy-Item (Join-Path $ROOT "voice-proc.ico") $DIST
 Copy-Item (Join-Path $ROOT "lib") (Join-Path $DIST "lib") -Recurse
-Copy-Item (Join-Path $ROOT "prompts") (Join-Path $DIST "prompts") -Recurse
 
 if (!$NoNode) {
   New-Item -ItemType Directory -Force -Path $CACHE | Out-Null

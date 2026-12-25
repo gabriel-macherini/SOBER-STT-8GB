@@ -1,5 +1,18 @@
 # Changelog — SOBER-STT
 
+## [1.1.0] - 2026-12-25
+
+([compare with 1.0.7](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.0.7...v1.1.0))
+
+### Added
+- Deterministic Portuguese number formatting in `lib/numbers.js`, applied to the Qwen3-ASR transcript before it is saved and pasted: spelled-out cardinals become digits (`dois mil e vinte e seis` -> `2026`, `trezentos` -> `300`, `vinte e três` -> `23`), `N por cento` becomes `N%`, and spoken decimals become `3,14` (`vírgula`) or `1.7` (`ponto`). No extra model, VRAM or latency.
+- Ambiguity guards keep articles as words: `um evento`, `um ponto importante`, `uma mulher`, and `nós dois` stay untouched, while quantities become digits (`um dia antes`, `uma semana`, `um real`, `dia um`, `às duas horas`).
+- 11 unit tests for the formatter in `test/numbers.test.mjs`.
+
+### Changed
+- `npm test` runs both test files and `npm run check` also syntax-checks `lib/numbers.js`.
+- README, README.pt-BR, AGENTS and docs/machine-setup describe the number formatter.
+
 ## [1.0.7] - 2026-12-25
 
 ([compare with 1.0.6](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.0.6...v1.0.7))

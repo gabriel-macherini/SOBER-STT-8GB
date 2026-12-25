@@ -19,7 +19,7 @@ Four constraints shape everything here.
 - One gesture. Double-tap and hold CapsLock, nothing to bind, nothing to open before the first dictation. CapsLock keeps its normal job the rest of the time, and the gesture timings are constants at the top of `voice-tray.ahk` if you want to tune them.
 - Plug and play. The installer brings the runtime, the model, and the CUDA binaries, asks for no admin rights, and writes every machine path into `config.json` so the folder can move to another PC.
 - Zero VRAM when idle. The ASR server loads on demand and dies 60 s after the last dictation, or immediately on Exit. That is what makes an 8 GB card enough. The trade is disk: about 2.5 GB of model weights.
-- Few moving parts. One Node runner file with no npm dependencies, one persistent PowerShell recorder host, one ASR module (`lib/asr.js`) driving `llama-server`, and raw transcription pasted as-is, with no second model for cleanup.
+- Few moving parts. One Node runner file with no npm dependencies, one persistent PowerShell recorder host, one ASR module (`lib/asr.js`) driving `llama-server`, and raw transcription pasted as-is, with no second model for cleanup. A tiny deterministic formatter (`lib/numbers.js`) turns spelled-out Portuguese numbers into digits, with no model and no added latency.
 
 NVIDIA only, for now. The ASR server and CUDA binaries ship as CUDA builds, and that is where the 8 GB target comes from. On AMD it is not plug and play: llama.cpp publishes Windows Vulkan builds, so that would need a manual build or a config change.
 

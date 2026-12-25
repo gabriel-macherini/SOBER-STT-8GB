@@ -3,7 +3,7 @@
   "description": "SOBER-STT-8GB: push-to-talk voice dictation for Windows, 100% local. Zero runtime dependencies.",
   "type": "module",
   "scripts": {
-    "test": "node --test test/units.test.mjs",
-    "check": "node --check runner.mjs && node --check lib/asr.js && node tools/check-version.mjs"
+    "test": "node --test test/units.test.mjs test/numbers.test.mjs",
+    "check": "node --check runner.mjs && node --check lib/asr.js && node --check lib/numbers.js && node tools/check-version.mjs"
   }
 }

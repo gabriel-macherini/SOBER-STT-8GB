@@ -19,7 +19,7 @@ Quatro restrições moldam tudo aqui.
 - Um gesto. Dois toques no CapsLock e segurar, nada para vincular, nada para abrir antes da primeira ditada. O CapsLock continua sendo CapsLock no resto do tempo, e os tempos do gesto são constantes no topo do `voice-tray.ahk` se você quiser ajustar.
 - Plug and play. O instalador traz o runtime, o modelo e os binários CUDA, não pede permissão de administrador e grava todos os caminhos da máquina no `config.json`, então a pasta pode ir para outro PC.
 - Zero VRAM parado. O servidor de ASR sobe sob demanda e morre 60 s depois da última ditada, ou na hora ao sair. É isso que faz uma placa de 8 GB bastar. O preço é o disco: cerca de 2,5 GB de pesos.
-- Poucas peças móveis. Um arquivo Node de runner sem dependência de npm, um host PowerShell de gravação persistente, um módulo de ASR (`lib/asr.js`) controlando o `llama-server`, e a transcrição crua colada como veio, sem um segundo modelo para limpeza.
+- Poucas peças móveis. Um arquivo Node de runner sem dependência de npm, um host PowerShell de gravação persistente, um módulo de ASR (`lib/asr.js`) controlando o `llama-server`, e a transcrição crua colada como veio, sem um segundo modelo para limpeza. Um formatador determinístico pequeno (`lib/numbers.js`) troca números por extenso em português por algarismos, sem modelo e sem latência extra.
 
 Só NVIDIA, por enquanto. O servidor de ASR e os binários CUDA vêm em builds CUDA, e é daí que sai o alvo de 8 GB. Em AMD não é plug and play: o llama.cpp publica builds Windows com Vulkan, então precisaria de um build manual ou de mudar a configuração.
 

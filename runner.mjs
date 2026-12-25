@@ -28,6 +28,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import { configureAsr, asrFiles, ensureAsr, killAsr, transcribeFile } from "./lib/asr.js";
+import { normalizeNumbers } from "./lib/numbers.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -297,12 +298,14 @@ async function runPipeline(seq) {
       writeLast({ text: null, error: result.error });
       return done({ ok: false, error: result.error });
     }
-    const text = result?.text || "";
-    if (!text) {
+    const raw = result?.text || "";
+    if (!raw) {
       writeLast({ text: null, error: "no-speech" });
       return done({ ok: false, error: "no-speech" });
     }
 
+    // Spelled-out PT numbers -> digits ("dois mil e vinte e seis" -> "2026").
+    const text = normalizeNumbers(raw);
     writeLast({ text, error: null });
     done({ ok: true, text });
   } catch (e) {

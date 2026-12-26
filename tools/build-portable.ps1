@@ -67,6 +67,7 @@ Write-Host "== copying app files"
 Copy-Item (Join-Path $ROOT "runner.mjs") $DIST
 Copy-Item (Join-Path $ROOT "rec-host.ps1") $DIST
 Copy-Item (Join-Path $ROOT "config.json") $DIST
+Copy-Item (Join-Path $ROOT "version.txt") $DIST
 Copy-Item (Join-Path $ROOT "voice-idle.ico") $DIST
 Copy-Item (Join-Path $ROOT "voice-rec.ico") $DIST
 Copy-Item (Join-Path $ROOT "voice-proc.ico") $DIST

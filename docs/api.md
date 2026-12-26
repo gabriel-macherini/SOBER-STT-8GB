@@ -2,7 +2,8 @@
 
 The runner listens on loopback only, `127.0.0.1:8791` by default (see
 `runnerPort`), and every request needs the per-boot token from
-`%TEMP%\sober-stt.token` in the `X-SOBER-Token` header. Host and Origin are
+`%APPDATA%\SOBER-STT-8GB\sober-stt.token` (also written to
+`<tmpDir>\sober-stt.token`) in the `X-SOBER-Token` header. Host and Origin are
 checked as well, so a web page cannot reach your mic. That is enough to build
 your own front end: a Stream Deck, a hotkey script, a different overlay.
 
@@ -20,7 +21,7 @@ your own front end: a Stream Deck, a hotkey script, a different overlay.
 ## Example
 
 ```powershell
-$tok = (Get-Content $env:TEMP\sober-stt.token -Raw).Trim()
+$tok = (Get-Content "$env:APPDATA\SOBER-STT-8GB\sober-stt.token" -Raw).Trim()
 (Invoke-WebRequest http://127.0.0.1:8791/health `
   -Headers @{ 'X-SOBER-Token' = $tok } -UseBasicParsing).Content
 ```

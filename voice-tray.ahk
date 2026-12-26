@@ -2,15 +2,15 @@
 #SingleInstance Force
 Persistent
 
-APPVER := "1.2.0"
+APPVER := "1.2.1"
 
 ; Version resource for the compiled exe. Keep these in step with APPVER: version.txt
 ; is the source of truth and npm run check fails on drift. Without them Ahk2Exe
 ; stamps the AutoHotkey base version, so Windows file properties reported 2.0.30.
 ;@Ahk2Exe-SetProductName SOBER-STT
 ;@Ahk2Exe-SetDescription SOBER-STT (local dictation)
-;@Ahk2Exe-SetFileVersion 1.2.0
-;@Ahk2Exe-SetProductVersion 1.2.0
+;@Ahk2Exe-SetFileVersion 1.2.1
+;@Ahk2Exe-SetProductVersion 1.2.1
 ;@Ahk2Exe-SetCopyright (c) 2026 Gabriel Macherini
 
 ; ============================================================================
@@ -80,7 +80,15 @@ BARH := 30
 COL_REC := "0x3FB950"   ; green
 COL_TRA := "0xF5A623"   ; orange
 
-LOGF := A_Temp "\sober-tray.log"
+; Persistent local logs for diagnostics (never telemetry, never transcript or
+; token): %APPDATA%\SOBER-STT-8GB\logs\tray.log, 1 MB rotation with 3 backups.
+STATE_DIR := EnvGet("APPDATA") . "\SOBER-STT-8GB"
+LOG_DIR := STATE_DIR . "\logs"
+LOGF := LOG_DIR . "\tray.log"
+EXPORT_DIR := STATE_DIR . "\exports"
+HARDWAREF := STATE_DIR . "\hardware.txt"
+LOG_MAX_BYTES := 1048576
+LOG_MAX_BACKUPS := 3
 ; Level/phase live where the runner writes them (tmpDir, %TEMP% by default).
 ; Refreshed from /health at boot; A_Temp is only the fallback.
 LEVELF := A_Temp "\sober-stt.level"
@@ -100,7 +108,6 @@ RefreshTmpPaths() {
     }
 }
 ; Persisted toggles live outside the install folder (which may be read-only).
-STATE_DIR := EnvGet("APPDATA") . "\SOBER-STT-8GB"
 WARMF := STATE_DIR "\warm.state"   ; "1" = keep model loaded
 REG_RUN := "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
 REG_NAME := "SOBER-STT"
@@ -159,6 +166,7 @@ SetLanguage(code, *) {
         FileAppend(code, LOCALEF)
     } catch {
     }
+    LogInfo("CFG", "language=" . code)
     BuildTrayMenu()
 }
 
@@ -178,14 +186,92 @@ global POLL_N := 0
 global POLL_HWND := 0
 global CLIP_SAVED := ""
 global CLIP_TEXT := ""
-; Gesture debug log in %TEMP%\sober-tray.log. Off by default.
+; Extra gesture/transport debug lines in tray.log. Off by default; info-level
+; app events are always written.
 global VOICE_DEBUG := false
+
+LogStamp() {
+    return FormatTime(, "yyyy-MM-dd HH:mm:ss") "." Format("{:03}", Mod(A_TickCount, 1000))
+}
+
+RotateLogFile(file) {
+    global LOG_MAX_BACKUPS
+    Loop LOG_MAX_BACKUPS - 1 {
+        idx := LOG_MAX_BACKUPS - A_Index
+        old := file "." idx
+        if FileExist(old)
+            try FileMove(old, file "." (idx + 1), true)
+    }
+    if FileExist(file)
+        try FileMove(file, file ".1", true)
+}
+
+LogLine(level, scope, msg) {
+    global LOG_DIR, LOGF, LOG_MAX_BYTES
+    try {
+        if !DirExist(LOG_DIR)
+            DirCreate(LOG_DIR)
+        if FileExist(LOGF) && (FileGetSize(LOGF) >= LOG_MAX_BYTES)
+            RotateLogFile(LOGF)
+        FileAppend(Format("{1} [{2}] {3}: {4}`n", LogStamp(), level, scope, msg), LOGF, "UTF-8-RAW")
+    } catch {
+    }
+}
+
+LogInfo(scope, msg) {
+    LogLine("info", scope, msg)
+}
+LogWarn(scope, msg) {
+    LogLine("warn", scope, msg)
+}
+LogError(scope, msg) {
+    LogLine("error", scope, msg)
+}
+LogDebug(scope, msg) {
+    LogLine("debug", scope, msg)
+}
 
 Dbg(m) {
     global VOICE_DEBUG
     if (!VOICE_DEBUG)
         return
-    try FileAppend(Format("{1}`t{2}`n", A_TickCount, m), LOGF)
+    LogLine("debug", "GESTURE", m)
+}
+
+OsDescription() {
+    product := "", disp := "", build := "", ubr := ""
+    try product := RegRead("HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName")
+    try disp := RegRead("HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion")
+    try build := RegRead("HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuild")
+    try ubr := RegRead("HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR")
+    s := product
+    if (disp != "")
+        s .= " " . disp
+    if (build != "") {
+        s .= " (build " . build
+        if (ubr != "")
+            s .= "." . ubr
+        s .= ")"
+    }
+    if (s = "")
+        s := A_OSVersion
+    return s
+}
+
+ReadBackendMarker() {
+    try {
+        f := A_ScriptDir . "\bin\llama\.backend"
+        if FileExist(f)
+            return Trim(FileRead(f, "UTF-8"))
+    } catch {
+    }
+    return "unknown"
+}
+
+LogBootHeader() {
+    global APPVER, LOG_DIR
+    LogInfo("APP", "===== SOBER-STT " . APPVER . " tray starting =====")
+    LogInfo("APP", "os=" . OsDescription() . " | ahk=" . A_AhkVersion . " | backend=" . ReadBackendMarker() . " | logs=" . LOG_DIR)
 }
 
 ; ---- Tray state ----------------------------------------------------------
@@ -341,10 +427,18 @@ HttpSend(method, path, timeoutMs, body) {
     global LastHttpStatus
     r := TryHttp(method, path, timeoutMs, body)
     if (r = "" && LastHttpStatus = 403) {
+        LogWarn("HTTP", method . " " . path . " -> 403, reloading token")
         LoadToken()
         r := TryHttp(method, path, timeoutMs, body)
-        if (r = "" && LastHttpStatus = 403)
+        if (r = "" && LastHttpStatus = 403) {
+            LogError("HTTP", method . " " . path . " -> 403 after token reload")
             try TrayTip(T("msg.engine"), "SOBER-STT", "Icon!")
+        } else if (r = "") {
+            LogWarn("HTTP", method . " " . path . " failed after token reload status=" . LastHttpStatus)
+        }
+    } else if (r = "" && LastHttpStatus > 0 && LastHttpStatus != 200) {
+        ; 0 means the runner is not listening yet; callers log that themselves.
+        LogWarn("HTTP", method . " " . path . " -> HTTP " . LastHttpStatus)
     }
     return r
 }
@@ -374,6 +468,7 @@ TryHttp(method, path, timeoutMs, body) {
 
 DoStart() {
     Dbg("DoStart")
+    LogInfo("REC", "start requested")
     r := HttpPost("/start")
     if (!InStr(r, '"ok":true')) {
         if (r = "") {
@@ -386,6 +481,8 @@ DoStart() {
             ; The runner answered with a reason (no microphone, bad token, busy).
             ; Say it instead of flashing an overlay for a start that never was.
             SetState("idle")
+            reason := (r = "") ? "no answer (status " . LastHttpStatus . ")" : r
+            LogWarn("REC", "start failed: " . reason)
             try TrayTip(InStr(r, "no-mic") ? T("msg.nomic") : T("msg.fail"), "SOBER-STT", "Icon!")
             return
         }
@@ -394,6 +491,7 @@ DoStart() {
 }
 DoCancel() {
     Dbg("DoCancel")
+    LogInfo("REC", "cancel requested")
     HttpPost("/cancel")
     SetState("idle")
 }
@@ -409,15 +507,18 @@ DoPipeline() {
     } catch {
         POLL_HWND := 0
     }
+    LogInfo("PIPE", "stop requested")
     resp := HttpPost("/stop", 10000)
     m := ""
     if (RegExMatch(resp, '"seq"\s*:\s*(\d+)', &m)) {
         POLL_SEQ := Integer(m[1])
         POLL_N := 0
         POLL_EMPTY := 0
+        LogDebug("PIPE", "seq=" . POLL_SEQ . " polling")
         SetTimer(PollResult, 150)
     } else {
         ; No seq: the runner never got the clip (token refused / not listening).
+        LogWarn("PIPE", "stop failed: " . ((resp = "") ? "no answer (status " . LastHttpStatus . ")" : resp))
         SetState("idle")
     }
 }
@@ -432,6 +533,7 @@ PollResult(*) {
         if (POLL_EMPTY >= 8) {
             SetTimer(PollResult, 0)
             SetState("idle")
+            LogError("PIPE", "seq=" . POLL_SEQ . " lost runner while polling (status " . LastHttpStatus . ")")
             try TrayTip(T("msg.fail"), "SOBER-STT", "Icon!")
             return
         }
@@ -442,6 +544,10 @@ PollResult(*) {
         SetTimer(PollResult, 0)
         if (InStr(r, '"ok":false')) {
             SetState("idle")
+            err := ""
+            if (RegExMatch(r, '"error"\s*:\s*"((?:[^"\\]|\\.)*)"', &em))
+                err := JsonUnescape(em[1])
+            LogWarn("PIPE", "seq=" . POLL_SEQ . " failed error=" . (err != "" ? err : "unknown"))
             ; Failures are silent except one balloon; success stays quiet.
             try TrayTip(T("msg.fail"), "SOBER-STT", "Icon!")
             return
@@ -450,8 +556,12 @@ PollResult(*) {
         if (RegExMatch(r, '"text"\s*:\s*"((?:[^"\\]|\\.)*)"', &m))
             text := JsonUnescape(m[1])
         SetState("idle")
-        if (text != "")
-            PasteText(text, POLL_HWND)
+        if (text != "") {
+            pasted := PasteText(text, POLL_HWND)
+            LogInfo("PIPE", "seq=" . POLL_SEQ . " ok chars=" . StrLen(text) . " pasted=" . pasted)
+        } else {
+            LogWarn("PIPE", "seq=" . POLL_SEQ . " ok but empty text")
+        }
         return
     }
     if (POLL_N > 1200) {
@@ -464,6 +574,7 @@ PollResult(*) {
         }
         SetTimer(PollResult, 0)
         SetState("idle")
+        LogWarn("PIPE", "seq=" . POLL_SEQ . " polling timed out")
     }
 }
 
@@ -527,7 +638,8 @@ PasteText(text, hwnd) {
     try {
         A_Clipboard := text
         ClipWait(0.2)
-    } catch {
+    } catch as e {
+        LogError("PASTE", "clipboard failed: " . e.Message)
         return false
     }
     RestoreTarget(hwnd)
@@ -542,19 +654,28 @@ PasteText(text, hwnd) {
 
 ; ---- Lifecycle -------------------------------------------------------------
 StartRunner() {
-    global runnerPID
+    global runnerPID, NODE, RUNNER
     LoadToken()
     if (InStr(HttpGet("/health"), '"ok":true')) {
         runnerPID := 0
-        return
+        return true
     }
-    Run('"' . NODE . '" "' . RUNNER . '"', A_ScriptDir, "Hide", &runnerPID)
+    LogInfo("APP", "starting runner: " . NODE . " " . RUNNER)
+    try Run('"' . NODE . '" "' . RUNNER . '"', A_ScriptDir, "Hide", &runnerPID)
+    catch as e {
+        LogError("APP", "runner launch failed: " . e.Message)
+        return false
+    }
     Loop 40 {
         Sleep 200
         LoadToken()
-        if (InStr(HttpGet("/health"), '"ok":true'))
-            return
+        if (InStr(HttpGet("/health"), '"ok":true')) {
+            LogInfo("APP", "runner ready pid=" . runnerPID)
+            return true
+        }
     }
+    LogError("APP", "runner did not answer /health within 8s (pid " . runnerPID . ")")
+    return false
 }
 
 ; Guarantees a runner we can authenticate against. The token rotates every boot
@@ -562,14 +683,22 @@ StartRunner() {
 ; file it must not adopt a runner it cannot talk to: re-read the token, and if
 ; that still fails, drop whatever holds the port and start a runner we own.
 EnsureRunner() {
-    if (InStr(HttpGet("/health"), '"ok":true'))
+    if (InStr(HttpGet("/health"), '"ok":true')) {
+        LogInfo("APP", "runner already answering on port " . PORT)
         return true
+    }
     LoadToken()
-    if (InStr(HttpGet("/health"), '"ok":true'))
+    if (InStr(HttpGet("/health"), '"ok":true')) {
+        LogInfo("APP", "runner already answering on port " . PORT . " (token reloaded)")
         return true
+    }
+    LogInfo("APP", "no healthy runner; starting one")
     KillRunnerOnPort()
     StartRunner()
-    return InStr(HttpGet("/health"), '"ok":true') != ""
+    ok := InStr(HttpGet("/health"), '"ok":true') != ""
+    if (!ok)
+        LogError("APP", "runner still not answering /health after restart")
+    return ok
 }
 
 ; Last resort: close the process listening on the API port (an orphan runner
@@ -582,8 +711,11 @@ KillRunnerOnPort() {
         RunWait(A_ComSpec . ' /c netstat -ano | findstr LISTENING > "' . tmp . '"', , "Hide")
         for line in StrSplit(FileRead(tmp, "UTF-8"), "`n", "`r") {
             ; <proto> <local:port> <foreign> <state> <pid>, space padded
-            if (RegExMatch(line, "^\s*TCP\s+\S*:" . PORT . "\s+\S+\s+LISTENING\s+(\d+)\s*$", &m))
-                try ProcessClose(Integer(m[1]))
+            if (RegExMatch(line, "^\s*TCP\s+\S*:" . PORT . "\s+\S+\s+LISTENING\s+(\d+)\s*$", &m)) {
+                procId := Integer(m[1])
+                LogWarn("APP", "closing process on port " . PORT . ": pid=" . procId)
+                try ProcessClose(procId)
+            }
         }
     } catch {
     }
@@ -594,12 +726,14 @@ StopRunner() {
     global runnerPID
     try HttpPost("/kill")
     if (runnerPID) {
+        LogInfo("APP", "closing runner pid=" . runnerPID)
         try ProcessClose(runnerPID)
         runnerPID := 0
     }
 }
 
 ExitVoice(*) {
+    LogInfo("APP", "exit requested")
     HideOverlay()
     StopRunner()
     ExitApp()
@@ -615,6 +749,7 @@ ToggleWarm(*) {
         FileAppend(warm ? "1" : "0", WARMF)
     } catch {
     }
+    LogInfo("CFG", "keep model loaded=" . (warm ? "true" : "false"))
     HttpPost("/warm", 5000, warm ? '{"enabled":true}' : '{"enabled":false}')
     if (warm) {
         A_TrayMenu.Check(T("menu.warm"))
@@ -648,6 +783,7 @@ SetAutostart(enable) {
 ToggleAutostart(*) {
     enable := !IsAutostart()
     SetAutostart(enable)
+    LogInfo("CFG", "start with Windows=" . (enable ? "true" : "false"))
     if (enable) {
         A_TrayMenu.Check(T("menu.autostart"))
     } else {
@@ -656,10 +792,12 @@ ToggleAutostart(*) {
 }
 
 ; ---- Help ---------------------------------------------------------------
-; Small window (not MsgBox) so the GitHub URL is a real clickable link.
+; Small window (not MsgBox) so the GitHub URL is a real clickable link and
+; the diagnostics export has a button with room for the result text.
 global HelpGui := ""
+global HelpStatusCtrl := ""
 ShowHelp(*) {
-    global HelpGui
+    global HelpGui, HelpStatusCtrl
     try HelpGui.Destroy()
     catch {
     }
@@ -667,11 +805,159 @@ ShowHelp(*) {
     HelpGui.SetFont("s9", "Segoe UI")
     HelpGui.Add("Text", "w420", T("help.body"))
     HelpGui.Add("Link", "w420", '<a href="https://github.com/gabriel-macherini/SOBER-STT-8GB">GitHub: gabriel-macherini/SOBER-STT-8GB</a>')
-    HelpGui.Add("Button", "Default w80", "OK").OnEvent("Click", (*) => HelpGui.Destroy())
+    HelpGui.Add("Link", "w420", '<a href="https://github.com/gabriel-macherini/SOBER-STT-8GB/issues/new?template=bug_report.yml">' . T("help.issues") . '</a>')
+    HelpStatusCtrl := HelpGui.Add("Text", "w420 cGray", "")
+    HelpGui.Add("Button", "w140", T("help.export")).OnEvent("Click", HelpExport)
+    HelpGui.Add("Button", "w140 x+8 yp", T("help.openlogs")).OnEvent("Click", OpenLogsDir)
+    HelpGui.Add("Button", "Default w80 x+8 yp", "OK").OnEvent("Click", (*) => HelpGui.Destroy())
     HelpGui.Show()
 }
 
+; Status line under the Help buttons (export path or failure reason).
+SetHelpStatus(msg) {
+    global HelpStatusCtrl
+    try {
+        if IsObject(HelpStatusCtrl)
+            HelpStatusCtrl.Value := msg
+    } catch {
+    }
+}
+
+HelpExport(*) {
+    path := ExportDiagnostics()
+    if (path != "") {
+        SetHelpStatus(Format(T("help.exported"), path))
+    } else {
+        SetHelpStatus(T("help.exportfail"))
+    }
+}
+
+TrayExport(*) {
+    path := ExportDiagnostics()
+    if (path != "") {
+        SetHelpStatus(Format(T("help.exported"), path))
+        try TrayTip(Format(T("help.exported"), path), "SOBER-STT")
+    } else {
+        SetHelpStatus(T("help.exportfail"))
+        try TrayTip(T("help.exportfail"), "SOBER-STT", "Icon!")
+    }
+}
+
 ; ---- Support -------------------------------------------------------------
+OpenLogsDir(*) {
+    global LOG_DIR
+    try {
+        if !DirExist(LOG_DIR)
+            DirCreate(LOG_DIR)
+        Run(LOG_DIR)
+    } catch as e {
+        LogError("APP", "open logs folder failed: " . e.Message)
+    }
+}
+
+; Last maxBytes of a UTF-8 text file, trimmed to a whole first line.
+ReadTailText(path, maxBytes := 262144) {
+    try {
+        if !FileExist(path)
+            return ""
+        size := FileGetSize(path)
+        if (size <= 0)
+            return ""
+        f := FileOpen(path, "r", "UTF-8-RAW")
+        if !IsObject(f)
+            return ""
+        try {
+            if (size > maxBytes)
+                f.Pos := size - maxBytes
+            text := f.Read()
+        } finally {
+            f.Close()
+        }
+        if (size > maxBytes) {
+            i := InStr(text, "`n")
+            if (i > 0)
+                text := SubStr(text, i + 1)
+        }
+        return text
+    } catch {
+        return ""
+    }
+}
+
+; Single text report for GitHub issues: versions, hardware snapshot, live
+; /health and log tails. Never includes audio, transcripts, clipboard or token.
+BuildDiagnosticsReport() {
+    global APPVER, LOG_DIR, HARDWAREF, STATE_DIR, LastHttpStatus
+    nl := "`r`n"
+    r := "SOBER-STT diagnostics" . nl
+    r .= "generated: " . FormatTime(, "yyyy-MM-dd HH:mm:ss") . nl
+    r .= "version: " . APPVER . nl
+    r .= "os: " . OsDescription() . nl
+    r .= "arch: " . (A_PtrSize = 8 ? "x64" : "x86") . " | ahk: " . A_AhkVersion . nl
+    r .= "backend: " . ReadBackendMarker() . nl
+    r .= "install: " . A_ScriptDir . nl
+    r .= "state: " . STATE_DIR . nl
+    r .= "note: logs and hardware details only; no audio, transcript or token." . nl
+    r .= nl . "== hardware.txt ==" . nl
+    hw := ReadTailText(HARDWAREF, 16384)
+    if (Trim(hw) != "")
+        r .= RTrim(hw, "`r`n") . nl
+    else
+        r .= "(missing: run the 1.2.1 installer again to write it)" . nl
+    r .= nl . "== health ==" . nl
+    h := ""
+    try h := HttpGet("/health", 3000)
+    if (h != "")
+        r .= h . nl
+    else
+        r .= "(runner not answering; status " . LastHttpStatus . ")" . nl
+    for name in ["runner.log", "tray.log"] {
+        tail := ReadTailText(LOG_DIR . "\" . name, 262144)
+        r .= nl . "== " . name . " (tail) ==" . nl
+        if (Trim(tail) != "")
+            r .= RTrim(tail, "`r`n") . nl
+        else
+            r .= "(empty or missing)" . nl
+    }
+    legacy := ReadTailText(A_Temp . "\sober-stt.log", 65536)
+    if (Trim(legacy) != "")
+        r .= nl . "== legacy sober-stt.log (tail) ==" . nl . RTrim(legacy, "`r`n") . nl
+    return r
+}
+
+; Writes %APPDATA%\SOBER-STT-8GB\exports\sober-stt-diagnostics-<stamp>.txt,
+; copies the path to the clipboard and reveals the file in Explorer. Local
+; only, never uploads. Returns the path, or "" on failure.
+ExportDiagnostics() {
+    global EXPORT_DIR
+    try {
+        if !DirExist(EXPORT_DIR)
+            DirCreate(EXPORT_DIR)
+        stamp := FormatTime(, "yyyyMMdd-HHmmss")
+        path := EXPORT_DIR . "\sober-stt-diagnostics-" . stamp . ".txt"
+        report := BuildDiagnosticsReport()
+        if FileExist(path)
+            FileDelete(path)
+        FileAppend(report, path, "UTF-8-RAW")
+        if !FileExist(path)
+            throw Error("diagnostics file was not created")
+        try {
+            A_Clipboard := path
+        } catch as e {
+            LogWarn("APP", "diagnostics path not copied: " . e.Message)
+        }
+        try Run('explorer.exe /select,"' . path . '"')
+        catch as e {
+            LogWarn("APP", "diagnostics reveal failed: " . e.Message)
+        }
+        LogInfo("APP", "diagnostics exported: " . path . " bytes=" . FileGetSize(path))
+        return path
+    } catch as e {
+        LogError("APP", "diagnostics export failed: " . e.Message)
+        return ""
+    }
+}
+
 OpenTempDir(*) {
     dir := ""
     try {
@@ -722,6 +1008,7 @@ BuildTrayMenu() {
     A_TrayMenu.Add(T("menu.folder"), (*) => Run(A_ScriptDir))
     A_TrayMenu.Add(T("menu.temp"), OpenTempDir)
     A_TrayMenu.Add(T("menu.copylast"), CopyLastTranscript)
+    A_TrayMenu.Add(T("menu.export"), TrayExport)
     A_TrayMenu.Add(T("menu.help"), ShowHelp)
     A_TrayMenu.Add(T("menu.exit"), ExitVoice)
     if (warm)
@@ -789,8 +1076,9 @@ Esc:: {
 #HotIf
 
 ; ---- Boot ------------------------------------------------------------------
-OnExit((*) => (StopRunner(), 0))
-try FileDelete(LOGF)
+; OnExit does not run for a hard kill, but normal exit closes the runner.
+OnExit((*) => (LogInfo("APP", "tray exiting"), StopRunner(), 0))
+LogBootHeader()
 Dbg("boot")
 EnsureRunner()
 RefreshTmpPaths()
@@ -813,6 +1101,7 @@ try {
     }
 } catch {
 }
+LogInfo("CFG", "language=" . ActiveLang)
 BuildTrayMenu()
 try {
     if (FileExist(WARMF) && Trim(FileRead(WARMF)) = "1") {
@@ -822,4 +1111,6 @@ try {
     }
 } catch {
 }
+LogInfo("CFG", "keep model loaded=" . (warm ? "true" : "false") . " | start with Windows=" . (IsAutostart() ? "true" : "false"))
 SetState("idle")
+LogInfo("APP", "ready")

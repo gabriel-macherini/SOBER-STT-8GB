@@ -17,7 +17,7 @@ Toque duas vezes no **CapsLock** e segure, fale, solte. A fala é transcrita loc
 Quatro restrições moldam tudo aqui.
 
 - Um gesto. Dois toques no CapsLock e segurar, nada para vincular, nada para abrir antes da primeira ditada. O CapsLock continua sendo CapsLock no resto do tempo, e os tempos do gesto são constantes no topo do `voice-tray.ahk` se você quiser ajustar.
-- Plug and play. O instalador traz o runtime, o modelo e os binários CUDA, não pede permissão de administrador e grava todos os caminhos da máquina no `config.json`, então a pasta pode ir para outro PC.
+- Plug and play. O instalador traz o runtime, o modelo e os binários do backend escolhido (CUDA 12.4, CUDA 13.5 experimental ou Vulkan experimental), não pede permissão de administrador e grava todos os caminhos da máquina no `config.json`, então a pasta pode ir para outro PC.
 - Zero VRAM parado. O servidor de ASR sobe sob demanda e morre 60 s depois da última ditada, ou na hora ao sair. É isso que faz uma placa de 8 GB bastar. O preço é o disco: cerca de 2,5 GB de pesos.
 - Poucas peças móveis. Um arquivo Node de runner sem dependência de npm, um host PowerShell de gravação persistente, um módulo de ASR (`lib/asr.js`) controlando o `llama-server`, e a transcrição crua colada como veio, sem um segundo modelo para limpeza. Um formatador determinístico pequeno (`lib/numbers.js`) troca números por extenso em português e inglês por algarismos, sem modelo e sem latência extra.
 
@@ -41,16 +41,16 @@ A VRAM em português ficou praticamente igual, em inglês aumentou porque um ún
 - Inglês usa mais VRAM, e isso também vale a pena. A 1.0.6 rodava um modelo menor só para inglês (~1,5-1,7 GB de pico); a 1.2.0 roda o Qwen3-ASR multilíngue para os dois idiomas (~3,7 GB de pico). O ganho de qualidade e velocidade do Qwen3 vale a VRAM extra.
 - Próximo passo: streaming. Hoje a transcrição é colada de uma vez quando você solta a tecla. O próximo desenvolvimento transforma a ditada em stream para o texto aparecer enquanto você fala e, depois, se possível, o stream se autoedita e aplica correções conforme avança.
 
-Só NVIDIA, por enquanto. O servidor de ASR e os binários CUDA vêm em builds CUDA, e é daí que sai o alvo de 8 GB. Em AMD não é plug and play: o llama.cpp publica builds Windows com Vulkan, então precisaria de um build manual ou de mudar a configuração.
+O NVIDIA é o alvo principal: CUDA 12.4 vem por padrão para GTX 10xx até RTX 40xx, e CUDA 13.5 (experimental) é oferecido para RTX 50. Vulkan (experimental) cobre AMD Radeon, Intel Arc e fallback em NVIDIA; está em teste e GPUs integradas Intel não são suportadas oficialmente. O ajuste para 8 GB e os números medidos abaixo são de uma NVIDIA RTX 3070.
 
 ## Instalação
 
-Baixe o `SOBER-STT-Setup-*.exe` em [Releases](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/latest) e execute. O assistente pede uma pasta (padrão `%LocalAppData%\SOBER-STT-8GB`, sem precisar de administrador) e um idioma de interface, depois checa sua GPU. Ele lista exatamente o que vai baixar: cerca de 3,3 GB no total (pesos do Qwen3-ASR + projetor, llama.cpp, runtime CUDA), pulando o que já existe. Nada mais é necessário na máquina de destino, nem Node, nem AutoHotkey, nem clone.
+Baixe o `SOBER-STT-Setup-*.exe` em [Releases](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/latest) e execute. O assistente pede uma pasta (padrão `%LocalAppData%\SOBER-STT-8GB`, sem precisar de administrador), ícones/início automático e um idioma de interface, depois checa sua GPU e oferece o backend correspondente, baixando só esse. Ele lista exatamente o que vai baixar: cerca de 3,3 GB com CUDA 12.4, 3,2 GB com CUDA 13.5 (experimental) ou 2,6 GB com Vulkan (experimental), incluindo os ~2,5 GB dos pesos + projetor do Qwen3-ASR; o que já existe é pulado. Rode o instalador de novo quando quiser para trocar de backend: os modelos são compartilhados e mantidos. Nada mais é necessário na máquina de destino, nem Node, nem AutoHotkey, nem clone.
 
 | Precisa de | Mínimo | Observações |
 |---|---|---|
 | Sistema | Windows 10/11 x64 | O gravador e a colagem são exclusivos do Windows |
-| GPU | NVIDIA, 6+ GB de VRAM | Tudo que o instalador traz é CUDA; AMD exigiria um build Vulkan manual |
+| GPU | NVIDIA GTX 10xx / Quadro série P ou mais nova, 6+ GB de VRAM | CUDA 12.4 padrão; RTX 50: CUDA 13.5 (experimental, driver R620+); AMD Radeon / Intel Arc: Vulkan (experimental). GPUs integradas Intel não são oficialmente suportadas |
 | Disco | ~4 GB livres | Cerca de 3,3 GB baixados, ~3,95 GB instalados |
 | Microfone | Qualquer entrada padrão do Windows | Veja Configurações > Privacidade > Microfone se nada gravar |
 | Shell | PowerShell 7 | Cai para o `powershell.exe` 5.1 sozinho |
@@ -61,7 +61,7 @@ Baixe o `SOBER-STT-Setup-*.exe` em [Releases](https://github.com/gabriel-macheri
 2. Fale.
 3. Solte. A transcrição é colada onde está o cursor.
 
-As barrinhas carregam a cor da fase: verde gravando, laranja transcrevendo. O Esc cancela uma gravação. O menu da bandeja tem os toggles, idioma, atalhos de pasta, Copiar última transcrição e Sair, que libera a VRAM na hora.
+As barrinhas carregam a cor da fase: verde gravando, laranja transcrevendo. O Esc cancela uma gravação. O menu da bandeja tem os toggles, idioma, atalhos de pasta, Copiar última transcrição, Exportar diagnóstico, Ajuda e Sair, que libera a VRAM na hora.
 
 ## Como funciona
 
@@ -86,15 +86,21 @@ O app de bandeja e o runner Node conversam só por loopback, atrás de um token 
 
 ## Privacidade
 
-O áudio nunca sai da máquina. A transcrição roda localmente, e o único acesso à rede é o instalador buscando o modelo e os binários uma vez, no Hugging Face e no GitHub. O WAV é apagado depois de cada ditada. A última transcrição fica em `%TEMP%\sober-stt.last.json` a menos que você desligue o `keepLastJson`.
+O áudio nunca sai da máquina. A transcrição roda localmente, e o único acesso à rede é o instalador buscando o modelo e os binários uma vez, no Hugging Face e no GitHub. O WAV é apagado depois de cada ditada. A última transcrição fica em `%TEMP%\sober-stt.last.json` a menos que você desligue o `keepLastJson`. A única saída local de diagnóstico são os logs e a exportação descritos abaixo, compartilhados só se você anexar em uma issue.
+
+## Logs e diagnóstico
+
+Os logs locais ficam sempre ligados, em nível info: `%APPDATA%\SOBER-STT-8GB\logs\runner.log` e `tray.log`, com rotação em 1 MB e 3 backups. Cada sessão do runner registra versão, OS, GPU, driver, backend e configuração; falhas incluem o final da saída do `llama-server`. `VOICE_DEBUG=1` adiciona detalhe de depuração. Transcrições, áudio, conteúdo da área de transferência e tokens nunca são gravados.
+
+Quando algo quebra, **Ajuda > Exportar diagnóstico** (ou **Exportar diagnóstico** no menu da bandeja) grava um único `.txt` em `%APPDATA%\SOBER-STT-8GB\exports\` com as versões, `hardware.txt`, `/health` e o final dos logs, copia o caminho para a área de transferência e seleciona o arquivo no Explorer. Anexe esse arquivo a uma [issue no GitHub](https://github.com/gabriel-macherini/SOBER-STT-8GB/issues/new?template=bug_report.yml). Nada é enviado automaticamente e não há telemetria.
 
 ## Documentação
 
 | Doc | O que tem |
 |---|---|
-| [configuração](docs/configuration.md) | chaves do `config.json`, constantes do overlay |
+| [configuração](docs/configuration.md) | chaves do `config.json`, backends de GPU, constantes do overlay, logs e estado |
 | [api](docs/api.md) | endpoints de loopback, o token, exemplo em PowerShell |
-| [problemas comuns](docs/troubleshooting.md) | nada grava ou cola, logs, conflito de porta |
+| [problemas comuns](docs/troubleshooting.md) | nada grava ou cola, logs, exportação de diagnóstico, troca de backend, conflito de porta |
 | [build](docs/building.md) | rodar do código, builds portable e instalador, release, CI |
 | [máquina de referência](docs/machine-setup.md) | a máquina em que foi ajustado, latências medidas |
 

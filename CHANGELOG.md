@@ -6,6 +6,27 @@
 - Streaming dictation: show the text appearing while you speak instead of pasting it once on release.
 - Self-editing stream: later, if feasible, have the stream correct itself as it goes.
 
+## [1.2.1] - 2026-12-25
+
+([compare with 1.2.0](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.2.0...v1.2.1))
+
+### Added
+- Installer GPU backend page: detects NVIDIA via `nvidia-smi` (VRAM, driver, compute capability) with a WMI fallback for AMD and Intel, and downloads only the selected backend. CUDA 12.4 stays the default for GTX 10xx to RTX 40xx; RTX 50 (`sm_120`) gets CUDA 13.5 (experimental) preselected when the driver is R620 or newer, and Vulkan (experimental) otherwise. AMD Radeon and Intel Arc get Vulkan (experimental), with integrated Intel GPUs warned about but not officially supported. Rerun the installer to switch backends; models are shared. `SOBER_STT_BACKEND=cuda124|cuda135|vulkan` preselects a backend for unattended installs.
+- CUDA 13.5 (experimental) llama.cpp b13679 build with its CUDA 13 runtime DLLs, for RTX 50 Blackwell cards that CUDA 12.4 builds cannot run.
+- Vulkan (experimental) llama.cpp b13679 build for AMD Radeon, Intel Arc and NVIDIA fallback.
+- Local logs in `%APPDATA%\SOBER-STT-8GB\logs`: always-on info level for the tray (`tray.log`) and runner (`runner.log`), with local date/time, version, Windows build, GPU/driver/VRAM/compute capability, backend, pipeline and API errors, and the tail of `llama-server` output on failure. Rotated at 1 MB with 3 backups. `VOICE_DEBUG=1` adds debug detail. Never logs transcripts, clipboard, audio or tokens.
+- Help window buttons **Export diagnostics** and **Open logs folder**, plus **Export diagnostics** in the tray menu. Writes `%APPDATA%\SOBER-STT-8GB\exports\sober-stt-diagnostics-<timestamp>.txt` with OS, version, backend, `hardware.txt`, `/health` and the log tails, copies the path to the clipboard and selects the file in Explorer. Nothing is uploaded; attach the file to a GitHub issue (bug report template added).
+- Installer writes `%APPDATA%\SOBER-STT-8GB\hardware.txt` (vendor, name, driver, compute, VRAM, backend) for logs and diagnostics.
+- Unit tests for `lib/log.js` (timestamp format, rotation, debug gating, non-throwing fallback).
+
+### Changed
+- `npm run check` and CI syntax-check `lib/log.js`; `version.txt` is copied into the portable build and checked for LF endings.
+- The runner log moved from `%TEMP%\sober-stt.log` to `%APPDATA%\SOBER-STT-8GB\logs\runner.log`. Existing `%TEMP%\sober-stt.log` files are still included in diagnostics exports if present.
+- Docs and READMEs describe backend choices, local logs and the diagnostics export.
+
+### Upgrading from 1.2.0
+- Existing installs have no `bin\llama\.backend` marker. The installer recognizes the 1.2.0 CUDA 12.4 files as `cuda124` and skips re-downloading the backend when CUDA 12.4 is selected. Rerun the installer and pick another backend to switch; old backend DLLs are removed before the new ones are extracted.
+
 ## [1.2.0] - 2026-12-25
 
 ([compare with 1.1.0](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.1.0...v1.2.0))

@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/units.test.mjs test/numbers.test.mjs",
-    "check": "node --check runner.mjs && node --check lib/asr.js && node --check lib/numbers.js && node tools/check-version.mjs"
+    "check": "node --check runner.mjs && node --check lib/asr.js && node --check lib/log.js && node --check lib/numbers.js && node tools/check-version.mjs"
   }
 }

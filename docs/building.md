@@ -22,20 +22,47 @@ folder.
 |---|---|
 | `https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf` | `models/` |
 | `https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` | `models/` |
-| llama.cpp `b13679` `llama-b13679-bin-win-cuda-12.4-x64.zip` (extract) | `bin/llama/` |
-| llama.cpp `b13679` `cudart-llama-bin-win-cuda-12.4-x64.zip` (extract) | `bin/llama/` |
+| llama.cpp `b13679` `llama-b13679-bin-win-cuda-12.4-x64.zip` (extract, `cuda124`) | `bin/llama/` |
+| llama.cpp `b13679` `cudart-llama-bin-win-cuda-12.4-x64.zip` (extract, `cuda124`) | `bin/llama/` |
+| llama.cpp `b13679` `llama-b13679-bin-win-cuda-13.5-x64.zip` (extract, `cuda135`, experimental) | `bin/llama/` |
+| llama.cpp `b13679` `cudart-llama-bin-win-cuda-13.5-x64.zip` (extract, `cuda135`, experimental) | `bin/llama/` |
+| llama.cpp `b13679` `llama-b13679-bin-win-vulkan-x64.zip` (extract, `vulkan`, experimental) | `bin/llama/` |
 
-All binaries are CUDA builds. On an AMD card there is nothing to download here
-that will work, see the design note in [the README](../README.md#design).
+Models are shared by every backend. Pick one backend: `cuda124` for NVIDIA GTX
+10xx to RTX 40xx (default), `cuda135` for RTX 50 (`sm_120`, driver R620+), or
+`vulkan` for AMD Radeon, Intel Arc and NVIDIA fallback. The installer records
+the selected one in `bin/llama/.backend`; without a marker it recognizes the
+1.2.0 CUDA 12.4 file set as `cuda124`. The README has the support caveats.
+
+## Installer backend handling
+
+`installer/downloads.json` tags each item with a backend (or none for shared
+models). The wizard downloads only the selected backend, skips shared items
+that already exist, and stages backend zips in `bin\_pending` so the old backend
+keeps working until the install step. On a switch, `ssPostInstall` wipes
+`bin\llama` before extracting the staged zips and writing the marker; on a
+rerun with the same backend nothing is downloaded or touched. Zips are
+extracted with `{sys}\tar.exe` (bsdtar, inbox since Windows 10 1803), not
+PowerShell `Expand-Archive`: Windows PowerShell 5.1 can load PowerShell 7's
+`Microsoft.PowerShell.Archive` module through `PSModulePath` and fail with
+"Cannot find an overload for ExtractToDirectory" while exiting 0.
+
+GPU detection runs 64-bit `nvidia-smi` via `{sysnative}` and
+`ExecAndCaptureOutput` (a plain `cmd.exe` under WOW64 looks in SysWOW64 and
+falls back to WMI with an inaccurate driver and no compute capability). WMI is
+still the fallback for AMD/Intel and when `nvidia-smi` is missing. The installer
+writes `%APPDATA%\SOBER-STT-8GB\hardware.txt` and seeds `locale`; the runner
+reads the hardware snapshot for its log header and the diagnostics export.
+`SOBER_STT_BACKEND=cuda124|cuda135|vulkan` preselects a backend for unattended
+installs.
 
 ## Building the installer
 
-Prerequisites: AutoHotkey v2 for Ahk2Exe, and Inno Setup 6
-(`winget install JRSoftware.InnoSetup`).
+Prerequisites: AutoHotkey v2 for Ahk2Exe, and Inno Setup 6.4+ (`ExecAndCaptureOutput` is used for GPU detection; tested with 6.7.3, `winget install JRSoftware.InnoSetup`).
 
 ```powershell
 pwsh tools/build-portable.ps1   # dist/SOBER-STT: exe + portable Node + app files
-pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.2.0.exe
+pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.2.1.exe
 ```
 
 `build-portable.ps1` locates AutoHotkey on its own. Set `AHK_DIR` to a folder
@@ -55,8 +82,9 @@ working tree clean under the new attribute and will not rewrite it on its own.
 ## Versions
 
 `version.txt` is the source of truth. `tools/check-version.mjs` fails when the
-installer `AppVersion`, the CHANGELOG header, the build example above, or the
-tray `APPVER` drift from it. The compiled exe takes its Windows version resource
+installer `AppVersion`, the CHANGELOG header, the build example above, the
+shipped `version.txt`, or the tray `APPVER` drift from it; the portable build
+copies `version.txt` so the runner log session header can print it. The compiled exe takes its Windows version resource
 from the `;@Ahk2Exe-Set*` directives at the top of `voice-tray.ahk`; the check
 also fails when `SetFileVersion` or `SetProductVersion` drift from `version.txt`.
 Without those directives Ahk2Exe stamps the AutoHotkey base version instead

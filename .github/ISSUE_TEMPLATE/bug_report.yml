@@ -1,0 +1,66 @@
+name: Bug report
+description: Something broke or does not work as expected
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please attach the diagnostics export from **Help > Export diagnostics** (or the tray menu's **Export diagnostics**). It contains the app version, Windows build, GPU/backend details and local logs only. It never includes audio, transcripts, clipboard contents or your API token. Nothing is uploaded automatically: review the file if you like, then attach it to this issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: SOBER-STT version
+      description: Shown in Help, or in version.txt inside the install folder
+      placeholder: "1.2.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: GPU backend
+      options:
+        - CUDA 12.4
+        - CUDA 13.5 (experimental)
+        - Vulkan (experimental)
+        - Not sure / not listed
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      description: From the hardware.txt section of the diagnostics file, or Windows Device Manager
+      placeholder: "NVIDIA GeForce RTX 3070, driver 616.64"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: After creating the issue, drag the exported sober-stt-diagnostics-*.txt file into a comment. Or paste the relevant runner.log / tray.log lines here.
+      placeholder: "Attach the exported .txt, or paste the log excerpt."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I have not included audio, transcripts, API tokens or clipboard contents in this issue.
+          required: true

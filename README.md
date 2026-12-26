@@ -17,7 +17,7 @@ Double-tap and hold **CapsLock**, speak, release. Your words are transcribed loc
 Four constraints shape everything here.
 
 - One gesture. Double-tap and hold CapsLock, nothing to bind, nothing to open before the first dictation. CapsLock keeps its normal job the rest of the time, and the gesture timings are constants at the top of `voice-tray.ahk` if you want to tune them.
-- Plug and play. The installer brings the runtime, the model, and the CUDA binaries, asks for no admin rights, and writes every machine path into `config.json` so the folder can move to another PC.
+- Plug and play. The installer brings the runtime, the model, and the selected GPU backend binaries (CUDA 12.4, CUDA 13.5 experimental or Vulkan experimental), asks for no admin rights, and writes every machine path into `config.json` so the folder can move to another PC.
 - Zero VRAM when idle. The ASR server loads on demand and dies 60 s after the last dictation, or immediately on Exit. That is what makes an 8 GB card enough. The trade is disk: about 2.5 GB of model weights.
 - Few moving parts. One Node runner file with no npm dependencies, one persistent PowerShell recorder host, one ASR module (`lib/asr.js`) driving `llama-server`, and raw transcription pasted as-is, with no second model for cleanup. A tiny deterministic formatter (`lib/numbers.js`) turns spelled-out Portuguese and English numbers into digits, with no model and no added latency.
 
@@ -41,16 +41,16 @@ Portuguese VRAM is roughly unchanged, English is heavier because one multilingua
 - English uses more VRAM, and that is worth it too. 1.0.6 ran a smaller English-only model (~1.5-1.7 GB peak); 1.2.0 runs the multilingual Qwen3-ASR for both languages (~3.7 GB peak). The quality and speed gain of Qwen3 is worth the extra VRAM.
 - Next step: streaming. Today the transcript is pasted once when you release the key. The next development turns dictation into a stream so text appears while you speak and, later, if feasible, the stream self-edits and applies corrections as it goes.
 
-NVIDIA only, for now. The ASR server and CUDA binaries ship as CUDA builds, and that is where the 8 GB target comes from. On AMD it is not plug and play: llama.cpp publishes Windows Vulkan builds, so that would need a manual build or a config change.
+NVIDIA is the main target: CUDA 12.4 ships by default for GTX 10xx to RTX 40xx, and CUDA 13.5 (experimental) is offered for RTX 50. Vulkan (experimental) covers AMD Radeon, Intel Arc and NVIDIA fallback; it is being tested and integrated Intel GPUs are not officially supported. The 8 GB tuning and the measured numbers below are from an NVIDIA RTX 3070.
 
 ## Install
 
-Download `SOBER-STT-Setup-*.exe` from [Releases](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/latest) and run it. The wizard asks for a folder (default `%LocalAppData%\SOBER-STT-8GB`, no admin rights needed) and a UI language, then checks your GPU. It lists exactly what it will download: about 3.3 GB total (Qwen3-ASR weights + projector, llama.cpp, CUDA runtime), skipped when already present. Nothing else is needed on the target machine, no Node, no AutoHotkey, no clone.
+Download `SOBER-STT-Setup-*.exe` from [Releases](https://github.com/gabriel-macherini/SOBER-STT-8GB/releases/latest) and run it. The wizard asks for a folder (default `%LocalAppData%\SOBER-STT-8GB`, no admin rights needed), icons/autostart and a UI language, then checks your GPU and offers the matching backend, downloading only that one. It lists exactly what it will download: about 3.3 GB with CUDA 12.4, 3.2 GB with CUDA 13.5 (experimental) or 2.6 GB with Vulkan (experimental), including the ~2.5 GB of Qwen3-ASR weights + projector; items already present are skipped. Rerun the installer any time to switch backends: models are shared and kept. Nothing else is needed on the target machine, no Node, no AutoHotkey, no clone.
 
 | Need | Minimum | Notes |
 |---|---|---|
 | OS | Windows 10/11 x64 | The recorder and the paste step are Windows-only |
-| GPU | NVIDIA, 6+ GB VRAM | Everything the installer ships is CUDA; AMD would need a manual Vulkan build |
+| GPU | NVIDIA GTX 10xx / Quadro P-series or newer, 6+ GB VRAM | CUDA 12.4 default; RTX 50: CUDA 13.5 (experimental, driver R620+); AMD Radeon / Intel Arc: Vulkan (experimental). Integrated Intel GPUs are not officially supported |
 | Disk | ~4 GB free | About 3.3 GB downloaded, ~3.95 GB installed |
 | Mic | Any default Windows input | Check Settings > Privacy > Microphone if nothing records |
 | Shell | PowerShell 7 | Falls back to `powershell.exe` 5.1 on its own |
@@ -61,7 +61,7 @@ Download `SOBER-STT-Setup-*.exe` from [Releases](https://github.com/gabriel-mach
 2. Speak.
 3. Release. The transcript is pasted where your cursor is.
 
-The bars carry the phase color: green while recording, orange while transcribing. Esc cancels a recording. The tray menu holds the toggles, language, folder shortcuts, Copy last transcript, and Exit, which frees VRAM on the spot.
+The bars carry the phase color: green while recording, orange while transcribing. Esc cancels a recording. The tray menu holds the toggles, language, folder shortcuts, Copy last transcript, Export diagnostics, Help and Exit, which frees VRAM on the spot.
 
 ## How it works
 
@@ -86,15 +86,21 @@ The tray app and the Node runner talk over loopback only, behind a per-boot toke
 
 ## Privacy
 
-Audio never leaves the machine. Transcription runs locally, and the only network access is the installer fetching the model and GPU binaries once, from Hugging Face and GitHub. The WAV is deleted after every dictation. The last transcript stays in `%TEMP%\sober-stt.last.json` unless you set `keepLastJson` to false.
+Audio never leaves the machine. Transcription runs locally, and the only network access is the installer fetching the model and GPU binaries once, from Hugging Face and GitHub. The WAV is deleted after every dictation. The last transcript stays in `%TEMP%\sober-stt.last.json` unless you set `keepLastJson` to false. The only local diagnostic output is the logs and diagnostics export described below, and you share them only if you attach them to an issue.
+
+## Logs and diagnostics
+
+Local logs are always on, at info level: `%APPDATA%\SOBER-STT-8GB\logs\runner.log` and `tray.log`, rotated at 1 MB with three backups. Each runner session logs version, OS, GPU, driver, backend and config; failures include the tail of `llama-server` output. `VOICE_DEBUG=1` adds debug detail. Transcripts, audio, clipboard contents and tokens are never logged.
+
+When something breaks, **Help > Export diagnostics** (or **Export diagnostics** in the tray menu) writes a single `.txt` under `%APPDATA%\SOBER-STT-8GB\exports\` with the versions, `hardware.txt`, `/health` and the log tails, copies its path and selects the file in Explorer. Attach that file to a [GitHub issue](https://github.com/gabriel-macherini/SOBER-STT-8GB/issues/new?template=bug_report.yml). Nothing is uploaded automatically and there is no telemetry.
 
 ## Docs
 
 | Doc | What is in it |
 |---|---|
-| [configuration](docs/configuration.md) | `config.json` keys, overlay constants |
+| [configuration](docs/configuration.md) | `config.json` keys, GPU backends, overlay constants, logs and state |
 | [api](docs/api.md) | Loopback endpoints, the token, a PowerShell example |
-| [troubleshooting](docs/troubleshooting.md) | Nothing records or pastes, logs, port conflicts |
+| [troubleshooting](docs/troubleshooting.md) | Nothing records or pastes, logs, diagnostics export, GPU backend switching, port conflicts |
 | [building](docs/building.md) | Running from source, portable + installer builds, release flow, CI |
 | [machine setup](docs/machine-setup.md) | The machine this was tuned on, measured latencies |
 

@@ -13,6 +13,7 @@ jobs:
           node-version: 22
       - run: node --check runner.mjs
       - run: node --check lib/asr.js
+      - run: node --check lib/log.js
       - run: node --check lib/numbers.js
       - run: node --check tools/check-version.mjs
       - run: node -e "for (const f of ['config.json','installer/downloads.json','package.json']) JSON.parse(require('fs').readFileSync(f,'utf8'))"

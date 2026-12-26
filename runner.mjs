@@ -28,6 +28,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import { configureAsr, asrFiles, ensureAsr, killAsr, transcribeFile } from "./lib/asr.js";
+import { createFileLogger, localTimestamp } from "./lib/log.js";
 import { normalizeNumbers } from "./lib/numbers.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -60,30 +61,28 @@ const WAV_PATH = path.join(TMP_DIR, "sober-stt.wav");
 const LEVEL_PATH = path.join(TMP_DIR, "sober-stt.level");
 const PHASE_PATH = path.join(TMP_DIR, "sober-stt.phase");
 const LAST_PATH = path.join(TMP_DIR, "sober-stt.last.json");
-const LOG_PATH = path.join(TMP_DIR, "sober-stt.log");
+const STATE_DIR = path.join(process.env.APPDATA || path.join(os.homedir(), ".config"), "SOBER-STT-8GB");
+const LOG_DIR = path.join(STATE_DIR, "logs");
 
-const logger = {
-  log(scope, message, level = "debug") {
-    if (level === "debug" && !process.env.VOICE_DEBUG) return;
-    console.log(`[${level}] ${scope}: ${message}`);
-  },
-};
+// Persistent local diagnostics: %APPDATA%\SOBER-STT-8GB\logs\runner.log,
+// rotated at 1 MB with 3 backups. Always info and above; debug adds detail
+// with VOICE_DEBUG=1. Never log transcript text, clipboard contents or tokens.
+const logger = createFileLogger({
+  dir: LOG_DIR,
+  file: "runner.log",
+  maxBytes: 1024 * 1024,
+  maxBackups: 3,
+  debug: Boolean(process.env.VOICE_DEBUG),
+  echo: Boolean(process.stdout.isTTY),
+});
 
-// The packaged tray starts the runner hidden, so stdout is lost. Mirror it
-// to %TEMP%/sober-stt.log for bug reports (fresh file past 512 KB).
-try {
-  if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 512 * 1024) fs.unlinkSync(LOG_PATH);
-} catch {}
-for (const m of ["log", "warn", "error"]) {
-  const orig = console[m].bind(console);
-  console[m] = (...a) => {
-    orig(...a);
-    try {
-      const ts = new Date().toISOString().slice(11, 23);
-      fs.appendFileSync(LOG_PATH, `${ts} ` + a.map((x) => String(x)).join(" ") + "\n");
-    } catch {}
-  };
-}
+process.on("uncaughtException", (e) => {
+  logger.error("BOOT", `uncaught exception: ${e?.stack || e?.message || e}`);
+  process.exit(1);
+});
+process.on("unhandledRejection", (e) => {
+  logger.error("BOOT", `unhandled rejection: ${e?.stack || e?.message || e}`);
+});
 
 configureAsr(
   {
@@ -96,6 +95,97 @@ configureAsr(
   logger,
 );
 
+function readVersion() {
+  try {
+    return fs.readFileSync(path.join(ROOT, "version.txt"), "utf8").trim() || "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+// Installer snapshot used for AMD/Intel (no nvidia-smi) and as fallback.
+function readHardwareFile() {
+  const info = {};
+  try {
+    const text = fs.readFileSync(path.join(STATE_DIR, "hardware.txt"), "utf8");
+    for (const line of text.split(/\r?\n/)) {
+      const i = line.indexOf("=");
+      if (i > 0) info[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    }
+  } catch {}
+  return info;
+}
+
+function detectBackend() {
+  try {
+    const marker = fs.readFileSync(path.join(ROOT, "bin", "llama", ".backend"), "utf8").trim();
+    if (marker) return marker;
+  } catch {}
+  const dir = path.join(ROOT, "bin", "llama");
+  try {
+    if (fs.existsSync(path.join(dir, "ggml-vulkan.dll"))) return "vulkan (unmarked)";
+    if (fs.existsSync(path.join(dir, "ggml-cuda.dll"))) return "cuda (unmarked)";
+  } catch {}
+  return "unknown";
+}
+
+// nvidia-smi is fast and reflects the current driver; hardware.txt supplies
+// AMD/Intel details and the installer's compute-capability snapshot.
+function detectGpu() {
+  const info = readHardwareFile();
+  const gpu = {
+    vendor: info.vendor || "",
+    name: info.name || "",
+    vram_mb: info.vram_mb || "",
+    driver: info.driver || "",
+    compute: info.compute || "",
+  };
+  try {
+    const out =
+      execFileSync(
+        "nvidia-smi",
+        ["--query-gpu=name,memory.total,driver_version,compute_cap", "--format=csv,noheader,nounits"],
+        { encoding: "utf8", timeout: 3000, windowsHide: true },
+      ).trim().split(/\r?\n/)[0] || "";
+    const [name, mem, driver, cc] = out.split(",").map((x) => x.trim());
+    if (name) {
+      gpu.vendor = "nvidia";
+      gpu.name = name;
+      gpu.vram_mb = mem || gpu.vram_mb;
+      gpu.driver = driver || gpu.driver;
+      gpu.compute = cc || gpu.compute;
+    }
+  } catch {}
+  return gpu;
+}
+
+function logSessionHeader() {
+  const now = localTimestamp();
+  const gpu = detectGpu();
+  const backend = detectBackend();
+  const deps = checkDeps();
+  const gpuParts = [
+    gpu.name || "unknown",
+    gpu.vendor ? `vendor=${gpu.vendor}` : "",
+    gpu.vram_mb ? `vram_mb=${gpu.vram_mb}` : "",
+    gpu.driver ? `driver=${gpu.driver}` : "",
+    gpu.compute ? `compute=${gpu.compute}` : "",
+  ].filter(Boolean);
+  logger.info("BOOT", `===== SOBER-STT ${readVersion()} session =====`);
+  logger.info("BOOT", `time=${now.stamp} tz=${now.tz} node=${process.version} arch=${process.arch}`);
+  logger.info("BOOT", `os=${os.version()} kernel=${os.release()}`);
+  logger.info("BOOT", `gpu: ${gpuParts.join(" | ")}`);
+  logger.info("BOOT", `backend=${backend} | logs=${LOG_DIR}`);
+  logger.info(
+    "BOOT",
+    `cfg: runnerPort=${PORT} asrPort=${CONFIG.asrPort || 8080} context=${CONFIG.asrContext || 8192} ` +
+      `tmpDir=${TMP_DIR} keepLastJson=${CONFIG.keepLastJson !== false} preserveClipboard=${CONFIG.preserveClipboard !== false}`,
+  );
+  logger.info("BOOT", `deps=${deps.ok ? "ok" : "missing: " + deps.missing.join(", ")}`);
+}
+
+logSessionHeader();
+
 // Loopback API auth: per-boot token so a web page can't drive the mic. The tray
 // app reads it from the state dir (or tmpDir) and sends it as X-SOBER-Token on
 // every request (a custom header forces a CORS preflight, which a simple
@@ -104,12 +194,8 @@ configureAsr(
 // the bind race must never clobber (or delete) the token of the runner that
 // owns the port, or the tray would be locked out of a live runner.
 const TOKEN = crypto.randomBytes(24).toString("hex");
-function stateDir() {
-  const base = process.env.APPDATA || path.join(os.homedir(), ".config");
-  return path.join(base, "SOBER-STT-8GB");
-}
 function tokenPaths() {
-  return [...new Set([TMP_DIR, stateDir()])].map((dir) => path.join(dir, "sober-stt.token"));
+  return [...new Set([TMP_DIR, STATE_DIR])].map((dir) => path.join(dir, "sober-stt.token"));
 }
 function writeTokenFile() {
   for (const p of tokenPaths()) {
@@ -241,6 +327,7 @@ function hostCmd(line) {
     const timer = setTimeout(() => {
       const i = hostPending.indexOf(entry);
       if (i >= 0) hostPending.splice(i, 1);
+      logger.warn("REC", `recorder host timeout after 15000ms`);
       reject(new Error("recorder host timeout"));
     }, 15000);
     hostPending.push(entry);
@@ -261,7 +348,7 @@ function scheduleIdleKill() {
   clearIdle();
   if (warm) return;
   idleTimer = setTimeout(() => {
-    logger.log("ASR", "Idle timeout - killing llama-server", "debug");
+    logger.info("ASR", "Idle timeout - killing llama-server");
     killAsr();
   }, IDLE_KILL_MS);
   idleTimer.unref?.();
@@ -275,8 +362,8 @@ async function runPipeline(seq) {
   const done = (payload) => {
     RESULTS.set(seq, { seq, done: true, ...payload });
     if (RESULTS.size > 5) RESULTS.delete(RESULTS.keys().next().value);
-    // One line per dictation in %TEMP%/sober-stt.log: the cause of a failure
-    // (no-speech, ASR error) is what bug reports need.
+    // One line per dictation in runner.log: the cause of a failure
+    // (no-speech, ASR error) is what bug reports need, never the transcript.
     logger.log(
       "PIPE",
       `seq=${seq} ok=${payload.ok} error=${payload.error || "-"} chars=${(payload.text || "").length}`,
@@ -309,6 +396,7 @@ async function runPipeline(seq) {
     writeLast({ text, error: null });
     done({ ok: true, text });
   } catch (e) {
+    logger.error("PIPE", `seq=${seq} exception: ${e?.message || e}`);
     writeLast({ text: null, error: e.message });
     done({ ok: false, error: e.message });
   }
@@ -390,7 +478,10 @@ const server = http.createServer(async (req, res) => {
       await ensureHost();
       // A host "err ..." reply is a failed start, not a recording.
       const started = await hostCmd(JSON.stringify({ cmd: "start", wav: WAV_PATH, level: LEVEL_PATH }));
-      if (!String(started).startsWith("ok")) return send(res, 500, { ok: false, error: String(started) });
+      if (!String(started).startsWith("ok")) {
+        logger.warn("REC", `start failed: ${started}`);
+        return send(res, 500, { ok: false, error: String(started) });
+      }
       recording = true;
       writePhase("recording");
       // Pre-warm Qwen3-ASR while the user speaks, hiding the cold load.
@@ -404,6 +495,7 @@ const server = http.createServer(async (req, res) => {
       pipelineSeq += 1;
       const seq = pipelineSeq;
       RESULTS.set(seq, { seq, done: false });
+      logger.debug("PIPE", `seq=${seq} requested`);
       void runPipeline(seq);
       return send(res, 200, { ok: true, started: true, seq });
     }
@@ -415,6 +507,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (method === "POST" && reqPath === "/cancel") {
       if (recording) {
+        logger.info("REC", "cancelled recording");
         await hostCmd(JSON.stringify({ cmd: "stop" }));
         recording = false;
         dropWav();
@@ -424,6 +517,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, cancelled: true });
     }
     if (method === "POST" && reqPath === "/kill") {
+      logger.info("ASR", "kill requested");
       clearIdle();
       killAsr();
       return send(res, 200, { ok: true });
@@ -432,6 +526,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       if (body.__tooBig) return send(res, 413, { ok: false, error: "body-too-big" });
       warm = Boolean(body.enabled);
+      logger.info("CFG", `keep model loaded=${warm}`);
       if (warm) {
         clearIdle();
         void ensureAsr().catch((e) => logger.log("VOICE", `warm ASR failed: ${e.message}`, "warn"));
@@ -442,24 +537,26 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { ok: false, error: "not-found" });
   } catch (e) {
+    logger.error("HTTP", `${method} ${reqPath}: ${e?.message || e}`);
     return send(res, 500, { ok: false, error: e.message });
   }
 });
 
 server.on("error", (e) => {
-  console.error(`voice-runner error: ${e.message}`);
+  logger.error("HTTP", `voice-runner error: ${e.message}`);
   process.exit(1);
 });
 
 server.listen(PORT, "127.0.0.1", () => {
   writeTokenFile(); // we own the port now, so this token is the live one
-  console.log(`voice-runner listening on http://127.0.0.1:${PORT}`);
+  logger.info("BOOT", `voice-runner listening on http://127.0.0.1:${PORT}`);
   // Warm the recorder host now so the first dictation doesn't pay the compile cost.
   writePhase("idle");
   ensureHost().catch((e) => logger.log("VOICE", `recorder host failed: ${e.message}`, "warn"));
 });
 
 function shutdown() {
+  logger.info("BOOT", "shutting down");
   clearIdle();
   killAsr();
   removeTokenFile();

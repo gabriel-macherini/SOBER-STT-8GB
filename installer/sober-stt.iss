@@ -9,7 +9,7 @@
 ; Build with:  pwsh tools/build-installer.ps1
 ; (regenerates generated-downloads.iss, then runs ISCC on this file)
 
-#define AppVersion "1.2.1"
+#define AppVersion "1.2.2"
 #define DistDir "..\dist\SOBER-STT"
 
 #include "generated-downloads-defs.iss"
@@ -109,11 +109,11 @@ pt.BackendVulkanNote=AMD Radeon e Intel Arc usam o build Vulkan (experimental). 
 fr.BackendVulkanNote=AMD Radeon et Intel Arc utilisent le build Vulkan (expérimental). Le support est expérimental et en cours de test ; les GPU Intel intégrés ne sont pas pris en charge officiellement.
 es.BackendVulkanNote=AMD Radeon e Intel Arc usan el build Vulkan (experimental). El soporte es experimental y está en pruebas; las GPU Intel integradas no son compatibles oficialmente.
 en.BackendUnknownNote=No supported GPU was detected. Choose the backend that matches your hardware; dictation may not work until the right GPU and driver are present.
-pt.BackendUnknownNote=Nenhuma GPU suportada foi detectada. Escolha o backend que combina com o seu hardware; a ditada pode não funcionar sem a GPU e o driver certos.
+pt.BackendUnknownNote=Nenhuma GPU suportada foi detectada. Escolha o backend que combina com o seu hardware; o ditado pode não funcionar sem a GPU e o driver certos.
 fr.BackendUnknownNote=Aucun GPU pris en charge détecté. Choisissez le backend adapté à votre matériel ; la dictée risque de ne pas fonctionner sans le bon GPU et pilote.
 es.BackendUnknownNote=No se detectó una GPU compatible. Elija el backend que corresponda a su hardware; el dictado puede no funcionar sin la GPU y el driver correctos.
 en.GpuNone=No NVIDIA, AMD or Intel GPU was detected. You can choose a backend on the next page, but dictation may not work on this machine. Install anyway?
-pt.GpuNone=Nenhuma GPU NVIDIA, AMD ou Intel foi detectada. Você pode escolher um backend na próxima página, mas a ditada pode não funcionar nesta máquina. Instalar mesmo assim?
+pt.GpuNone=Nenhuma GPU NVIDIA, AMD ou Intel foi detectada. Você pode escolher um backend na próxima página, mas o ditado pode não funcionar nesta máquina. Instalar mesmo assim?
 fr.GpuNone=Aucun GPU NVIDIA, AMD ou Intel détecté. Vous pouvez choisir un backend à la page suivante, mais la dictée risque de ne pas fonctionner sur cette machine. Installer quand même ?
 es.GpuNone=No se detectó GPU NVIDIA, AMD o Intel. Puede elegir un backend en la página siguiente, pero el dictado puede no funcionar en esta máquina. ¿Instalar igualmente?
 en.GpuOld=%s looks too old for the bundled CUDA 12 builds (GTX 10xx / Quadro P-series or newer required), so CUDA will not run. You can choose Vulkan (experimental) on the next page. Install anyway?
@@ -156,6 +156,10 @@ en.UninstState=Also remove settings (language, toggles)?
 pt.UninstState=Remover também as preferências (idioma, toggles)?
 fr.UninstState=Supprimer aussi les préférences (langue, options) ?
 es.UninstState=¿Eliminar también las preferencias (idioma, opciones)?
+en.BackendBusy=Could not stop the installed llama-server or remove the old GPU backend files. Close SOBER-STT and run the installer again.
+pt.BackendBusy=Não foi possível parar o llama-server instalado nem remover os arquivos do backend antigo. Feche o SOBER-STT e rode o instalador de novo.
+fr.BackendBusy=Impossible d'arrêter le llama-server installé ou de supprimer les anciens fichiers du backend GPU. Fermez SOBER-STT et relancez l'installateur.
+es.BackendBusy=No se pudo detener el llama-server instalado ni eliminar los archivos del backend anterior. Cierre SOBER-STT y vuelva a ejecutar el instalador.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:TDesktop}"; GroupDescription: "{cm:GroupIcons}"; Flags: checkedonce
@@ -652,12 +656,77 @@ begin
   Result := Result + 'backend=' + SelectedBackend + #13#10;
 end;
 
+{ Stops only llama-server.exe running from this install's bin\llama folder:
+  never taskkill /IM, so another llama-server on the machine is left alone.
+  Returns False if a matching process is still alive after taskkill. }
+function StopInstalledLlama(): Boolean;
+var
+  Target: String;
+  WMI, Col, Item: Variant;
+  I, Attempt, Code, Killed, Pid: Integer;
+  Path: String;
+begin
+  Target := Lowercase(ExpandConstant('{app}\bin\llama\llama-server.exe'));
+  for Attempt := 1 to 20 do
+  begin
+    Killed := 0;
+    try
+      WMI := CreateOleObject('WbemScripting.SWbemLocator');
+      Col := WMI.ConnectServer('.', 'root\CIMV2').ExecQuery(
+        'SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name = ''llama-server.exe''');
+      for I := 0 to Col.Count - 1 do
+      begin
+        Item := Col.ItemIndex(I);
+        Path := Lowercase(Trim(String(Item.ExecutablePath)));
+        if Path <> Target then
+          Continue;
+        Pid := Integer(Item.ProcessId);
+        Log('Stopping installed llama-server pid=' + IntToStr(Pid));
+        Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /PID ' + IntToStr(Pid), '',
+          SW_HIDE, ewWaitUntilTerminated, Code);
+        Log('taskkill pid=' + IntToStr(Pid) + ' code=' + IntToStr(Code));
+        Killed := Killed + 1;
+      end;
+    except
+      Log('StopInstalledLlama WMI exception: ' + GetExceptionMessage);
+    end;
+    if Killed = 0 then
+      Break;
+    Sleep(250);
+  end;
+  Result := True;
+  try
+    WMI := CreateOleObject('WbemScripting.SWbemLocator');
+    Col := WMI.ConnectServer('.', 'root\CIMV2').ExecQuery(
+      'SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name = ''llama-server.exe''');
+    for I := 0 to Col.Count - 1 do
+    begin
+      Item := Col.ItemIndex(I);
+      Path := Lowercase(Trim(String(Item.ExecutablePath)));
+      if Path = Target then
+      begin
+        Log('llama-server still running pid=' + IntToStr(Integer(Item.ProcessId)));
+        Result := False;
+      end;
+    end;
+  except
+    Log('StopInstalledLlama verify exception: ' + GetExceptionMessage);
+    Result := False;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   I: Integer;
-  ZipFile, DestDir, Check, Failures, StageDir, Installed: String;
+  ZipFile, DestDir, Check, Failures, StageDir, Installed, LlamaDir: String;
   NeedSwitch: Boolean;
 begin
+  if CurStep = ssInstall then
+  begin
+    if not StopInstalledLlama() then
+      RaiseException(CustomMessage('BackendBusy'));
+    Exit;
+  end;
   if CurStep <> ssPostInstall then
     Exit;
   Failures := '';
@@ -667,10 +736,19 @@ begin
   Log('Backend: selected=' + SelectedBackend + ' installed=' + Installed + ' switch=' + BoolText(NeedSwitch));
   if NeedSwitch then
   begin
-    { Switching backend: drop every old DLL so a Vulkan build never picks up
-      stale CUDA libraries, or vice versa. }
-    DelTree(ExpandConstant('{app}\bin\llama'), True, True, True);
-    ForceDirectories(ExpandConstant('{app}\bin\llama'));
+    { Switching backend: stop the old server again in case something restarted
+      it, then drop every old DLL so a Vulkan build never picks up stale CUDA
+      libraries, or vice versa. Abort instead of mixing backends if removal
+      fails. }
+    if not StopInstalledLlama() then
+      RaiseException(CustomMessage('BackendBusy'));
+    LlamaDir := ExpandConstant('{app}\bin\llama');
+    if (not DelTree(LlamaDir, True, True, True)) or DirExists(LlamaDir) then
+    begin
+      Log('BackendBusy: could not remove ' + LlamaDir);
+      RaiseException(CustomMessage('BackendBusy'));
+    end;
+    ForceDirectories(LlamaDir);
   end;
   for I := 0 to DownloadCount - 1 do
   begin
@@ -686,8 +764,10 @@ begin
       begin
         DestDir := ExpandConstant('{app}\') + DownloadDestSub(I);
         ForceDirectories(DestDir);
-        ExtractZip(ZipFile, DestDir);
-        DeleteFile(ZipFile);
+        if ExtractZip(ZipFile, DestDir) then
+          DeleteFile(ZipFile)
+        else
+          Log('Extract failed, keeping ' + ZipFile);
       end;
     end
     else if not FileExists(Check) then
@@ -696,8 +776,10 @@ begin
       if DownloadExtract(I) and FileExists(ZipFile) then
       begin
         DestDir := ExpandConstant('{app}\') + DownloadDestSub(I);
-        ExtractZip(ZipFile, DestDir);
-        DeleteFile(ZipFile);
+        if ExtractZip(ZipFile, DestDir) then
+          DeleteFile(ZipFile)
+        else
+          Log('Extract failed, keeping ' + ZipFile);
       end;
     end;
     if not FileExists(Check) then
@@ -706,7 +788,8 @@ begin
       Failures := Failures + '  - ' + DownloadLabel(I) + ' (' + DownloadVersion(I) + ')' + #13#10;
     end;
   end;
-  DelTree(StageDir, True, True, True);
+  if Failures = '' then
+    DelTree(StageDir, True, True, True);
   { Seed the tray UI language from the wizard choice (in-app switching
     overwrites this file afterwards). }
   ForceDirectories(ExpandConstant('{userappdata}\SOBER-STT-8GB'));

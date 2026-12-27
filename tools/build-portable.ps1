@@ -73,6 +73,16 @@ Copy-Item (Join-Path $ROOT "voice-rec.ico") $DIST
 Copy-Item (Join-Path $ROOT "voice-proc.ico") $DIST
 Copy-Item (Join-Path $ROOT "lib") (Join-Path $DIST "lib") -Recurse
 
+# Job Object helper: llama-server must die with the runner, including when the
+# runner is force-killed. .NET Framework csc ships with Windows 10/11 and
+# produces a standalone exe with no extra runtime files.
+$CSC = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (!(Test-Path $CSC)) { throw "C# compiler not found: $CSC" }
+Write-Host "== compiling llama-job.exe"
+$helper = Join-Path $DIST "llama-job.exe"
+& $CSC /nologo /optimize+ /target:exe "/out:$helper" (Join-Path $ROOT "tools\llama-job.cs")
+if ($LASTEXITCODE -ne 0 -or !(Test-Path $helper)) { throw "csc failed to build llama-job.exe" }
+
 if (!$NoNode) {
   New-Item -ItemType Directory -Force -Path $CACHE | Out-Null
   $zip = Join-Path $CACHE "node-$NODE_VERSION-win-x64.zip"
@@ -86,6 +96,14 @@ if (!$NoNode) {
   Expand-Archive -Path $zip -DestinationPath $tmp
   Copy-Item (Join-Path $tmp "node-$NODE_VERSION-win-x64") (Join-Path $DIST "node") -Recurse
   Remove-Item -Recurse -Force $tmp
+  # The runner uses only Node built-ins; drop npm/corepack tooling from the
+  # bundled runtime to keep the installer lean.
+  foreach ($extra in @(
+    "node_modules", "npm", "npm.cmd", "npm.ps1", "npx", "npx.cmd", "npx.ps1",
+    "corepack", "corepack.cmd", "install_tools.bat", "nodevars.bat"
+  )) {
+    Remove-Item (Join-Path $DIST "node\$extra") -Recurse -Force -ErrorAction SilentlyContinue
+  }
   & (Join-Path $DIST "node\node.exe") --version
 }
 

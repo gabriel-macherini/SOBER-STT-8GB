@@ -6,6 +6,21 @@
 - Streaming dictation: show the text appearing while you speak instead of pasting it once on release.
 - Self-editing stream: later, if feasible, have the stream correct itself as it goes.
 
+## [1.2.2] - 2026-12-26
+
+([compare with 1.2.1](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.2.1...v1.2.2))
+
+### Fixed
+- Backend switches no longer extract new DLLs over a running `llama-server.exe`. The installer stops only the `llama-server.exe` under `{app}\bin\llama` at `ssInstall` and again before the backend switch, checks that `bin\llama` was actually removed, and aborts with a localized error instead of continuing with a mixed backend.
+- `llama-server.exe` now runs inside a Windows Job Object (`llama-job.exe`, built from `tools/llama-job.cs`) with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. If the runner crashes, is force-killed, or exits without cleanup, the helper sees its stdin pipe close and terminates the server, so it cannot keep VRAM or the ASR port. The runner falls back to a direct spawn with a warning if the helper is missing.
+- A healthy ASR server is no longer adopted without an owned process handle. Before spawning, the runner checks what listens on `asrPort`: an orphan with the same install's `llama-server.exe` path is stopped, and a port owned by another process fails with a clear error instead of killing an unrelated app.
+- Installer zip extraction now checks the result, keeps the archive on failure, and only removes `bin\_pending` when every selected item verified.
+- `voice-tray.ahk` logs real milliseconds (`GetLocalTime`), decodes `\b`, `\f`, `\/` and `\uXXXX` JSON escapes, and drops a redundant clipboard wait.
+- README and installer wording use "ditado" instead of "ditada".
+
+### Changed
+- The portable Node bundle drops `npm`, `npx`, `corepack` and `node_modules`; the zero-dependency runner only needs `node.exe`.
+
 ## [1.2.1] - 2026-12-25
 
 ([compare with 1.2.0](https://github.com/gabriel-macherini/SOBER-STT-8GB/compare/v1.2.0...v1.2.1))

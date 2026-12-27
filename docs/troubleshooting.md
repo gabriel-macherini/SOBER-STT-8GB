@@ -9,7 +9,8 @@
 | AMD Radeon or Intel Arc GPU | Rerun the installer and pick **Vulkan (experimental)**; only the selected backend is downloaded. Integrated Intel GPUs are not officially supported |
 | NVIDIA RTX 50 | CUDA 13.5 (experimental) needs driver R620 or newer; rerun the installer and pick it. With an older driver the installer preselects Vulkan (experimental) |
 | CUDA 12.4 build fails on an RTX 50 card | CUDA 12.4 has no kernels for `sm_120`. Rerun the installer and pick CUDA 13.5 (experimental) |
-| Port conflict | Change `runnerPort` in `config.json` or `config.local.json` (and `asrPort` if 8080 is taken), then check `/health` |
+| Backend switch says it could not stop `llama-server` or remove the old backend files | Close SOBER-STT and run the installer again. The installer stops only the `llama-server.exe` inside the install folder and aborts rather than mixing old and new DLLs |
+| Port conflict | The runner stops an orphan `llama-server` from the same install; if another process owns `asrPort`, it fails with an explicit error. Change `runnerPort` in `config.json` or `config.local.json` (and `asrPort` if 8080 is taken), then check `/health` |
 | Text did not paste | Open `%TEMP%\sober-stt.last.json`: `text` is what was produced, `error` why it failed. The tray menu has Copy last transcript |
 | Need to report a bug | Help > **Export diagnostics** (or tray menu), then attach the exported file to a [GitHub issue](https://github.com/gabriel-macherini/SOBER-STT-8GB/issues/new?template=bug_report.yml) |
 
@@ -54,6 +55,8 @@ The runner writes the token to both `%APPDATA%\SOBER-STT-8GB\sober-stt.token` an
 
 Rerun the installer. It keeps models, your settings and the current backend if
 you choose the same one; picking a different backend downloads only that
-backend's files, removes the old DLLs from `bin\llama` and writes the new marker
-`bin\llama\.backend`. Unattended installs can preselect a backend with
-`SOBER_STT_BACKEND=cuda124`, `cuda135` or `vulkan`.
+backend's files, stops the installed `llama-server.exe`, removes the old DLLs
+from `bin\llama`, verifies the folder is gone, and writes the new marker
+`bin\llama\.backend`. If the stop or removal fails it aborts with instructions
+instead of extracting over files in use. Unattended installs can preselect a
+backend with `SOBER_STT_BACKEND=cuda124`, `cuda135` or `vulkan`.

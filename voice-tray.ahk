@@ -2,15 +2,15 @@
 #SingleInstance Force
 Persistent
 
-APPVER := "1.2.1"
+APPVER := "1.2.2"
 
 ; Version resource for the compiled exe. Keep these in step with APPVER: version.txt
 ; is the source of truth and npm run check fails on drift. Without them Ahk2Exe
 ; stamps the AutoHotkey base version, so Windows file properties reported 2.0.30.
 ;@Ahk2Exe-SetProductName SOBER-STT
 ;@Ahk2Exe-SetDescription SOBER-STT (local dictation)
-;@Ahk2Exe-SetFileVersion 1.2.1
-;@Ahk2Exe-SetProductVersion 1.2.1
+;@Ahk2Exe-SetFileVersion 1.2.2
+;@Ahk2Exe-SetProductVersion 1.2.2
 ;@Ahk2Exe-SetCopyright (c) 2026 Gabriel Macherini
 
 ; ============================================================================
@@ -191,7 +191,12 @@ global CLIP_TEXT := ""
 global VOICE_DEBUG := false
 
 LogStamp() {
-    return FormatTime(, "yyyy-MM-dd HH:mm:ss") "." Format("{:03}", Mod(A_TickCount, 1000))
+    st := Buffer(16, 0)
+    DllCall("GetLocalTime", "Ptr", st.Ptr)
+    return Format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+        NumGet(st, 0, "UShort"), NumGet(st, 2, "UShort"), NumGet(st, 6, "UShort"),
+        NumGet(st, 8, "UShort"), NumGet(st, 10, "UShort"), NumGet(st, 12, "UShort"),
+        NumGet(st, 14, "UShort"))
 }
 
 RotateLogFile(file) {
@@ -578,14 +583,19 @@ PollResult(*) {
     }
 }
 
-; JSON string body -> plain text. Mirrors JSON.stringify escapes for the
-; fields the runner sends (backslash, quote, newline, CR, tab).
+; JSON string body -> plain text. Covers the escapes JSON.stringify emits
+; (backslash, quote, \b, \f, newline, CR, tab, \uXXXX) plus \/.
 JsonUnescape(s) {
     s := StrReplace(s, "\\", "\x00")
     s := StrReplace(s, '\"', '"')
+    s := StrReplace(s, "\/", "/")
+    s := StrReplace(s, "\b", Chr(8))
+    s := StrReplace(s, "\f", Chr(12))
     s := StrReplace(s, "\n", "`n")
     s := StrReplace(s, "\r", "`r")
     s := StrReplace(s, "\t", "`t")
+    while RegExMatch(s, '\\u([0-9A-Fa-f]{4})', &m)
+        s := StrReplace(s, m[0], Chr(Integer("0x" . m[1])))
     return StrReplace(s, "\x00", "\")
 }
 
@@ -637,7 +647,6 @@ PasteText(text, hwnd) {
     }
     try {
         A_Clipboard := text
-        ClipWait(0.2)
     } catch as e {
         LogError("PASTE", "clipboard failed: " . e.Message)
         return false

@@ -1,6 +1,6 @@
 # SOBER-STT-8GB
 
-Ditada por voz local para Windows. Pequeno de propósito: um gesto, um modelo, nada para configurar, zero VRAM quando parado. Ajustado para placa de 8 GB.
+Ditado por voz local para Windows. Pequeno de propósito: um gesto, um modelo, nada para configurar, zero VRAM quando parado. Ajustado para placa de 8 GB.
 
 ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white)
 ![Node](https://img.shields.io/badge/Node-22+-339933?logo=node.js&logoColor=white)
@@ -10,15 +10,15 @@ Ditada por voz local para Windows. Pequeno de propósito: um gesto, um modelo, n
 
 [English](README.md)
 
-Toque duas vezes no **CapsLock** e segure, fale, solte. A fala é transcrita localmente pelo **Qwen3-ASR-1.7B** e colada na janela em foco. Com o modelo quente, a ditada sai em frações de segundo até poucos segundos conforme o tamanho, numa RTX 3070.
+Toque duas vezes no **CapsLock** e segure, fale, solte. A fala é transcrita localmente pelo **Qwen3-ASR-1.7B** e colada na janela em foco. Com o modelo quente, o ditado sai em frações de segundo até poucos segundos conforme o tamanho, numa RTX 3070.
 
 ## Foco
 
 Quatro restrições moldam tudo aqui.
 
-- Um gesto. Dois toques no CapsLock e segurar, nada para vincular, nada para abrir antes da primeira ditada. O CapsLock continua sendo CapsLock no resto do tempo, e os tempos do gesto são constantes no topo do `voice-tray.ahk` se você quiser ajustar.
+- Um gesto. Dois toques no CapsLock e segurar, nada para vincular, nada para abrir antes do primeiro ditado. O CapsLock continua sendo CapsLock no resto do tempo, e os tempos do gesto são constantes no topo do `voice-tray.ahk` se você quiser ajustar.
 - Plug and play. O instalador traz o runtime, o modelo e os binários do backend escolhido (CUDA 12.4, CUDA 13.5 experimental ou Vulkan experimental), não pede permissão de administrador e grava todos os caminhos da máquina no `config.json`, então a pasta pode ir para outro PC.
-- Zero VRAM parado. O servidor de ASR sobe sob demanda e morre 60 s depois da última ditada, ou na hora ao sair. É isso que faz uma placa de 8 GB bastar. O preço é o disco: cerca de 2,5 GB de pesos.
+- Zero VRAM parado. O servidor de ASR sobe sob demanda e morre 60 s depois do último ditado, ou na hora ao sair. É isso que faz uma placa de 8 GB bastar. O preço é o disco: cerca de 2,5 GB de pesos.
 - Poucas peças móveis. Um arquivo Node de runner sem dependência de npm, um host PowerShell de gravação persistente, um módulo de ASR (`lib/asr.js`) controlando o `llama-server`, e a transcrição crua colada como veio, sem um segundo modelo para limpeza. Um formatador determinístico pequeno (`lib/numbers.js`) troca números por extenso em português e inglês por algarismos, sem modelo e sem latência extra.
 
 ## Comparado com a 1.0.6
@@ -39,7 +39,7 @@ A VRAM em português ficou praticamente igual, em inglês aumentou porque um ún
 
 - Sem formatação de listas por enquanto. Até a 1.0.6 o normalizador Qwen3-4B transformava comandos falados de lista (`list:`, `lista:`) em listas com marcadores. O caminho de transcrição crua do Qwen3-ASR colado desde a 1.0.7 não faz isso, e o formatador determinístico só reescreve números. Aceito: a transcrição local do Qwen3 é muito superior, então perder a montagem de listas por enquanto vale a pena.
 - Inglês usa mais VRAM, e isso também vale a pena. A 1.0.6 rodava um modelo menor só para inglês (~1,5-1,7 GB de pico); a 1.2.0 roda o Qwen3-ASR multilíngue para os dois idiomas (~3,7 GB de pico). O ganho de qualidade e velocidade do Qwen3 vale a VRAM extra.
-- Próximo passo: streaming. Hoje a transcrição é colada de uma vez quando você solta a tecla. O próximo desenvolvimento transforma a ditada em stream para o texto aparecer enquanto você fala e, depois, se possível, o stream se autoedita e aplica correções conforme avança.
+- Próximo passo: streaming. Hoje a transcrição é colada de uma vez quando você solta a tecla. O próximo desenvolvimento transforma o ditado em stream para o texto aparecer enquanto você fala e, depois, se possível, o stream se autoedita e aplica correções conforme avança.
 
 O NVIDIA é o alvo principal: CUDA 12.4 vem por padrão para GTX 10xx até RTX 40xx, e CUDA 13.5 (experimental) é oferecido para RTX 50. Vulkan (experimental) cobre AMD Radeon, Intel Arc e fallback em NVIDIA; está em teste e GPUs integradas Intel não são suportadas oficialmente. O ajuste para 8 GB e os números medidos abaixo são de uma NVIDIA RTX 3070.
 
@@ -86,7 +86,7 @@ O app de bandeja e o runner Node conversam só por loopback, atrás de um token 
 
 ## Privacidade
 
-O áudio nunca sai da máquina. A transcrição roda localmente, e o único acesso à rede é o instalador buscando o modelo e os binários uma vez, no Hugging Face e no GitHub. O WAV é apagado depois de cada ditada. A última transcrição fica em `%TEMP%\sober-stt.last.json` a menos que você desligue o `keepLastJson`. A única saída local de diagnóstico são os logs e a exportação descritos abaixo, compartilhados só se você anexar em uma issue.
+O áudio nunca sai da máquina. A transcrição roda localmente, e o único acesso à rede é o instalador buscando o modelo e os binários uma vez, no Hugging Face e no GitHub. O WAV é apagado depois de cada ditado. A última transcrição fica em `%TEMP%\sober-stt.last.json` a menos que você desligue o `keepLastJson`. A única saída local de diagnóstico são os logs e a exportação descritos abaixo, compartilhados só se você anexar em uma issue.
 
 ## Logs e diagnóstico
 

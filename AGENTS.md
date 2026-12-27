@@ -4,7 +4,7 @@ Guidelines for AI agents working in this repository.
 
 ## Architecture
 
-Two processes, each simple:
+Two main processes plus a tiny Job Object helper:
 
 - `voice-tray.ahk` (AutoHotkey v2) - tray icon, CapsLock gesture
   (double-tap-and-hold, `~` passthrough so CapsLock stays native; short
@@ -33,7 +33,18 @@ Two processes, each simple:
   `extractTranscriptText`. `POST /v1/audio/transcriptions` returns `{text}`.
   Keeps a 12 KB output tail and logs spawn/ready/transcribe/error lines
   (with the `llama-server` tail on unexpected exit, startup timeout or API
-  error).
+  error). Starts `llama-job.exe <llamaBin> ...args` (stdin pipe kept open;
+  closing it ends llama-server) and falls back to a direct spawn with a
+  warning if the helper is missing. A healthy server is reused only when
+  `proc` is owned; before spawning it checks listeners on `asrPort`, kills
+  only orphans whose executable path matches `cfg.bin`, and throws if a
+  foreign process owns the port.
+- `llama-job.exe` (built from `tools/llama-job.cs` by
+  `tools/build-portable.ps1` with the .NET Framework `csc.exe`) - runs
+  `llama-server.exe` in a Job Object with `KILL_ON_JOB_CLOSE`, relays
+  stdout/stderr, and on stdin EOF (runner exit, crash or force-kill) calls
+  `TerminateJobObject` so the server cannot stay behind holding VRAM or the
+  ASR port.
 - `installer/sober-stt.iss` + `installer/downloads.json` +
   `tools/build-installer.ps1` - Inno Setup 6.4+ installer. `downloads.json`
   tags each item with a backend (`cuda124`, `cuda135`, `vulkan`) or none
@@ -43,9 +54,13 @@ Two processes, each simple:
   `PSModulePath`). GPU detection calls 64-bit `nvidia-smi` via
   `{sysnative}` + `ExecAndCaptureOutput` with WMI fallback for AMD/Intel.
   The chosen backend is stored in `bin\llama\.backend`; a missing marker
-  plus the 1.2.0 CUDA 12.4 files counts as `cuda124`. Switching backends
-  wipes `bin\llama` before extracting. The installer writes
-  `%APPDATA%\SOBER-STT-8GB\hardware.txt` and seeds `locale`.
+  plus the 1.2.0 CUDA 12.4 files counts as `cuda124`. `StopInstalledLlama`
+  (WMI `Win32_Process`, exact `{app}\bin\llama\llama-server.exe` path,
+  `taskkill /F /PID`, wait/verify) runs at `ssInstall` and again before a
+  switch; never use global `taskkill /IM`. Switching backends wipes
+  `bin\llama`, aborts with `BackendBusy` if removal fails, then extracts.
+  The installer writes `%APPDATA%\SOBER-STT-8GB\hardware.txt` and seeds
+  `locale`.
 - `rec-host.ps1` - persistent winmm recorder. Compiles the C# once, then
   takes one JSON object per line over stdin
   (`{"cmd":"start","wav":"...","level":"..."}` / `{"cmd":"stop"}` /

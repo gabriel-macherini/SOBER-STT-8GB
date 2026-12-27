@@ -39,13 +39,34 @@ the selected one in `bin/llama/.backend`; without a marker it recognizes the
 `installer/downloads.json` tags each item with a backend (or none for shared
 models). The wizard downloads only the selected backend, skips shared items
 that already exist, and stages backend zips in `bin\_pending` so the old backend
-keeps working until the install step. On a switch, `ssPostInstall` wipes
-`bin\llama` before extracting the staged zips and writing the marker; on a
-rerun with the same backend nothing is downloaded or touched. Zips are
-extracted with `{sys}\tar.exe` (bsdtar, inbox since Windows 10 1803), not
-PowerShell `Expand-Archive`: Windows PowerShell 5.1 can load PowerShell 7's
-`Microsoft.PowerShell.Archive` module through `PSModulePath` and fail with
-"Cannot find an overload for ExtractToDirectory" while exiting 0.
+keeps working until the install step. The installer calls `StopInstalledLlama`
+at `ssInstall` (every install/upgrade) and again in `ssPostInstall` before a
+switch: via WMI it finds only `llama-server.exe` whose `ExecutablePath` is
+`{app}\bin\llama\llama-server.exe`, kills it with `taskkill /F /PID`, and
+verifies it is gone; it never runs a global `taskkill /IM`. On a switch,
+`ssPostInstall` removes `bin\llama`, aborts with the localized `BackendBusy`
+message if the folder could not be removed, and only then extracts the staged
+zips and writes the marker. On a rerun with the same backend nothing is
+downloaded or touched. Zips are extracted with `{sys}\tar.exe` (bsdtar, inbox
+since Windows 10 1803), not PowerShell `Expand-Archive`: Windows PowerShell 5.1
+can load PowerShell 7's `Microsoft.PowerShell.Archive` module through
+`PSModulePath` and fail with "Cannot find an overload for
+ExtractToDirectory" while exiting 0.
+
+## Runtime process lifecycle
+
+`tools/build-portable.ps1` compiles `tools/llama-job.cs` with the .NET Framework
+`csc.exe` into `llama-job.exe` next to `runner.mjs`. `lib/asr.js` starts
+`llama-job.exe <llama-server.exe> ...args` with a stdin pipe. The helper creates
+a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigns
+`llama-server.exe` to it, relays stdout/stderr, and waits for EOF on stdin. When
+the runner exits or is force-killed, the pipe closes, the helper terminates the
+job, and the server cannot linger with VRAM or the ASR port. Running from
+source without the helper logs a warning and spawns `llama-server.exe` directly.
+Before any spawn, the runner inspects listeners on `asrPort`: it stops only
+orphans whose executable path matches the configured `llamaBin`, and fails with
+an explicit error if another process owns the port. A healthy server is reused
+only while the runner still holds its process handle.
 
 GPU detection runs 64-bit `nvidia-smi` via `{sysnative}` and
 `ExecAndCaptureOutput` (a plain `cmd.exe` under WOW64 looks in SysWOW64 and
@@ -62,7 +83,7 @@ Prerequisites: AutoHotkey v2 for Ahk2Exe, and Inno Setup 6.4+ (`ExecAndCaptureOu
 
 ```powershell
 pwsh tools/build-portable.ps1   # dist/SOBER-STT: exe + portable Node + app files
-pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.2.1.exe
+pwsh tools/build-installer.ps1  # dist/SOBER-STT-Setup-1.2.2.exe
 ```
 
 `build-portable.ps1` locates AutoHotkey on its own. Set `AHK_DIR` to a folder
